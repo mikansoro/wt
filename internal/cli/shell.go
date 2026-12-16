@@ -31,7 +31,7 @@ const bashCompletion = `_wt() {
   cmd="${COMP_WORDS[1]}"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "adopt clone go g list ls status release free shell-init version" -- "${cur}") )
+    COMPREPLY=( $(compgen -W "adopt clone go g list ls status prune release free shell-init version" -- "${cur}") )
     return 0
   fi
 
@@ -61,7 +61,7 @@ fi
 
 const zshCompletion = `_wt() {
   local -a subcommands
-  subcommands=(adopt clone go g list ls status release free shell-init version)
+  subcommands=(adopt clone go g list ls status prune release free shell-init version)
 
   if (( CURRENT == 2 )); then
     compadd -a subcommands
