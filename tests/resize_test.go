@@ -1,0 +1,262 @@
+package integration
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// slotNames returns the slot-N worktrees git reports directly under root, sorted by number.
+func slotNames(t *testing.T, root string) []string {
+	t.Helper()
+
+	var numbers []int
+	for _, w := range namedWorktrees(listWorktrees(t, root)) {
+		var n int
+		if _, err := fmt.Sscanf(filepath.Base(w.Path), "slot-%d", &n); err != nil {
+			continue
+		}
+		if resolvePath(t, filepath.Dir(w.Path)) == resolvePath(t, root) {
+			numbers = append(numbers, n)
+		}
+	}
+
+	sort.Ints(numbers)
+
+	var names []string
+	for _, n := range numbers {
+		names = append(names, fmt.Sprintf("slot-%d", n))
+	}
+
+	return names
+}
+
+func requireSlots(t *testing.T, root string, want ...string) {
+	t.Helper()
+
+	got := slotNames(t, root)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("slots = %v, want %v", got, want)
+	}
+}
+
+func slotRange(from, to int) []string {
+	var names []string
+	for n := from; n <= to; n++ {
+		names = append(names, fmt.Sprintf("slot-%d", n))
+	}
+	return names
+}
+
+func TestCloneSlotsFlag(t *testing.T) {
+	remote := newRemote(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo")
+
+	_, stderr, code := runWT(t, parent, "clone", "--slots", "3", remote, dir)
+	if code != 0 {
+		t.Fatalf("wt clone --slots 3: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, dir, slotRange(1, 3)...)
+
+	if n := len(readWTState(t, dir).Slots); n != 3 {
+		t.Fatalf("wt.json has %d slots, want 3", n)
+	}
+}
+
+func TestSlotCountBounds(t *testing.T) {
+	remote := newRemote(t)
+	parent := t.TempDir()
+	root := cloneRepo(t)
+
+	for _, bad := range []string{"0", "65", "-1"} {
+		_, stderr, code := runWT(t, parent, "clone", "--slots", bad, remote, filepath.Join(parent, "r"+bad))
+		if code != 1 {
+			t.Fatalf("wt clone --slots %s: exit=%d, want 1; stderr=%q", bad, code, stderr)
+		}
+
+		_, stderr, code = runWT(t, root, "resize", bad)
+		if code != 1 {
+			t.Fatalf("wt resize %s: exit=%d, want 1; stderr=%q", bad, code, stderr)
+		}
+	}
+
+	_, _, code := runWT(t, root, "resize", "lots")
+	if code != 1 {
+		t.Fatalf("wt resize lots: exit=%d, want 1", code)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+}
+
+func TestResizeGrow(t *testing.T) {
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, root, "resize", "8")
+	if code != 0 {
+		t.Fatalf("wt resize 8: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 8)...)
+
+	for _, w := range namedWorktrees(listWorktrees(t, root)) {
+		if strings.HasPrefix(filepath.Base(w.Path), "slot-") && !w.Detached {
+			t.Fatalf("%s is not detached after resize", w.Path)
+		}
+	}
+
+	s := readWTState(t, root)
+	for _, name := range []string{"slot-7", "slot-8"} {
+		if _, ok := s.Slots[name]; !ok {
+			t.Fatalf("wt.json missing %s after grow", name)
+		}
+	}
+
+	// Seven branches into eight idle slots must never need to reuse an occupied one.
+	for _, b := range []string{"feat-a", "feat-b", "feat-c", "feat-d", "feat-e", "feat-f", "feat-g"} {
+		_, stderr, code := runWT(t, root, "go", b)
+		if code != 0 {
+			t.Fatalf("wt go %s: exit=%d stderr=%q", b, code, stderr)
+		}
+	}
+
+	listOut, _, code := runWT(t, root, "list")
+	if code != 0 {
+		t.Fatalf("wt list: exit=%d", code)
+	}
+	if !strings.Contains(listOut, "slot-8") {
+		t.Fatalf("wt list missing slot-8:\n%s", listOut)
+	}
+}
+
+func TestResizeGrowFillsGaps(t *testing.T) {
+	root := cloneRepo(t)
+
+	runGit(t, root, "worktree", "remove", "slot-2")
+	requireSlots(t, root, "slot-1", "slot-3", "slot-4", "slot-5", "slot-6")
+
+	_, stderr, code := runWT(t, root, "resize", "6")
+	if code != 0 {
+		t.Fatalf("wt resize 6: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+}
+
+func TestResizeNoop(t *testing.T) {
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, root, "resize", "6")
+	if code != 0 {
+		t.Fatalf("wt resize 6: exit=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, "already 6 slots") {
+		t.Fatalf("stderr = %q, want it to report already 6 slots", stderr)
+	}
+}
+
+func TestResizeDryRun(t *testing.T) {
+	root := cloneRepo(t)
+	before := runGit(t, root, "worktree", "list", "--porcelain")
+
+	_, stderr, code := runWT(t, root, "resize", "--dry-run", "8")
+	if code != 0 || !strings.Contains(stderr, "would: create slot-7") {
+		t.Fatalf("wt resize --dry-run 8: exit=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runWT(t, root, "resize", "--dry-run", "4")
+	if code != 0 || !strings.Contains(stderr, "would: remove slot-6") {
+		t.Fatalf("wt resize --dry-run 4: exit=%d stderr=%q", code, stderr)
+	}
+
+	if after := runGit(t, root, "worktree", "list", "--porcelain"); after != before {
+		t.Fatalf("dry run changed worktrees:\nbefore: %s\nafter:  %s", before, after)
+	}
+}
+
+func TestResizeShrink(t *testing.T) {
+	root := cloneRepo(t)
+
+	makeAllSlotsRecentExcept(t, root, "slot-6")
+	_, stderr, code := runWT(t, root, "go", "feat-a")
+	if code != 0 {
+		t.Fatalf("wt go feat-a: exit=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runWT(t, root, "resize", "4")
+	if code != 0 {
+		t.Fatalf("wt resize 4: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 4)...)
+	requireNotExists(t, filepath.Join(root, "slot-5"))
+	requireNotExists(t, filepath.Join(root, "slot-6"))
+
+	s := readWTState(t, root)
+	for _, name := range []string{"slot-5", "slot-6"} {
+		if _, ok := s.Slots[name]; ok {
+			t.Fatalf("wt.json still has %s after shrink", name)
+		}
+	}
+
+	runGit(t, root, "show-ref", "--verify", "refs/heads/feat-a")
+}
+
+func TestResizeShrinkRefusesDirtySlotWithoutTTY(t *testing.T) {
+	root := cloneRepo(t)
+
+	dirty := filepath.Join(root, "slot-6", "scratch.txt")
+	if err := os.WriteFile(dirty, []byte("work in progress\n"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", dirty, err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "4")
+	if code != 2 {
+		t.Fatalf("wt resize 4 with dirty slot-6: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+
+	if _, err := os.Stat(dirty); err != nil {
+		t.Fatalf("dirty file was lost: %v", err)
+	}
+}
+
+func TestAdoptSlotsFlag(t *testing.T) {
+	f := newAdoptFixture(t, "repo.git")
+
+	_, stderr, code := runWT(t, f.base, "adopt", "--slots", "8")
+	if code != 0 {
+		t.Fatalf("wt adopt --slots 8: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, f.base, slotRange(1, 8)...)
+
+	_, stderr, code = runWT(t, f.base, "adopt")
+	if code != 0 {
+		t.Fatalf("wt adopt (default count): exit=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, "nothing to do") {
+		t.Fatalf("re-adopt with fewer slots than exist did not report nothing to do:\n%s", stderr)
+	}
+
+	requireSlots(t, f.base, slotRange(1, 8)...)
+}
+
+func TestShellInitCompletesDynamicSlots(t *testing.T) {
+	stdout, _, code := runWT(t, t.TempDir(), "shell-init")
+	if code != 0 {
+		t.Fatalf("wt shell-init: exit=%d", code)
+	}
+
+	if strings.Contains(stdout, "slot-6") {
+		t.Fatalf("completion still hardcodes slot names:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "_wt_slots") || !strings.Contains(stdout, "resize") {
+		t.Fatalf("completion missing _wt_slots or resize:\n%s", stdout)
+	}
+}

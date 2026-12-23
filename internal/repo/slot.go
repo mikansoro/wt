@@ -30,6 +30,37 @@ func SlotNumber(name string) (int, bool) {
 	return n, true
 }
 
+// Slot is one slot-N worktree that is a direct child of the repo root.
+type Slot struct {
+	Name     string
+	Number   int
+	Worktree git.Worktree
+}
+
+// Slots returns every slot-N worktree directly under root, sorted by ascending number.
+// Gaps in the numbering are allowed; a slot removed out-of-band simply isn't listed.
+func Slots(root string, wts []git.Worktree) []Slot {
+	var slots []Slot
+
+	for _, wt := range wts {
+		if filepath.Dir(wt.Path) != root {
+			continue
+		}
+
+		name := filepath.Base(wt.Path)
+		number, ok := SlotNumber(name)
+		if !ok {
+			continue
+		}
+
+		slots = append(slots, Slot{Name: name, Number: number, Worktree: wt})
+	}
+
+	sort.Slice(slots, func(i, j int) bool { return slots[i].Number < slots[j].Number })
+
+	return slots
+}
+
 // PickSlot selects the least-recently-used slot to assign a branch to, considering only
 // slot-* worktrees that are direct children of root (never main, never other worktrees).
 // Idle (detached) slots are preferred over occupied ones; within each group, older
@@ -138,28 +169,45 @@ func SlotSafetyReport(slotPath string, detached bool) (*SafetyReport, error) {
 func OverwritePrompt(slotName, branch string, detached bool, report *SafetyReport) string {
 	var b strings.Builder
 
-	if detached {
-		fmt.Fprintf(&b, "%s is idle but has uncommitted changes\n", slotName)
-	} else {
-		fmt.Fprintf(&b, "%s currently holds branch '%s'\n", slotName, branch)
-	}
-
-	if len(report.DirtyFiles) > 0 {
-		fmt.Fprintf(&b, "  - %d uncommitted files (%s)\n", len(report.DirtyFiles), strings.Join(report.DirtyFiles, ", "))
-	}
-
-	if !detached {
-		if !report.HasUpstream {
-			fmt.Fprint(&b, "  - branch has no upstream\n")
-		} else if len(report.UnpushedCommits) > 0 {
-			fmt.Fprintf(&b, "  - %d unpushed commit(s): %s\n", len(report.UnpushedCommits), strings.Join(report.UnpushedCommits, "; "))
-		}
-	}
+	writeSafetyDetails(&b, slotName, branch, detached, report)
 
 	fmt.Fprint(&b, "Overwrite this slot? Uncommitted/untracked work will be lost;\n")
 	fmt.Fprint(&b, "the branch ref itself survives. [y/N] ")
 
 	return b.String()
+}
+
+// RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot that
+// is dirty or holds a branch the remote doesn't have.
+func RemovePrompt(slotName, branch string, detached bool, report *SafetyReport) string {
+	var b strings.Builder
+
+	writeSafetyDetails(&b, slotName, branch, detached, report)
+
+	fmt.Fprint(&b, "Remove this slot? Uncommitted/untracked work will be lost;\n")
+	fmt.Fprint(&b, "the branch ref itself survives. [y/N] ")
+
+	return b.String()
+}
+
+func writeSafetyDetails(b *strings.Builder, slotName, branch string, detached bool, report *SafetyReport) {
+	if detached {
+		fmt.Fprintf(b, "%s is idle but has uncommitted changes\n", slotName)
+	} else {
+		fmt.Fprintf(b, "%s currently holds branch '%s'\n", slotName, branch)
+	}
+
+	if len(report.DirtyFiles) > 0 {
+		fmt.Fprintf(b, "  - %d uncommitted files (%s)\n", len(report.DirtyFiles), strings.Join(report.DirtyFiles, ", "))
+	}
+
+	if !detached {
+		if !report.HasUpstream {
+			fmt.Fprint(b, "  - branch has no upstream\n")
+		} else if len(report.UnpushedCommits) > 0 {
+			fmt.Fprintf(b, "  - %d unpushed commit(s): %s\n", len(report.UnpushedCommits), strings.Join(report.UnpushedCommits, "; "))
+		}
+	}
 }
 
 // DeleteBranchPrompt renders the confirmation text for --delete-branch when the branch has

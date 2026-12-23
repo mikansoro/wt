@@ -18,6 +18,7 @@ type adoptOptions struct {
 	path   string
 	remote string
 	dryRun bool
+	slots  int
 }
 
 // NewAdoptCommand builds `wt adopt [path]`.
@@ -40,11 +41,17 @@ func NewAdoptCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "show what adopt would do without changing anything")
 	cmd.Flags().StringVar(&opts.remote, "remote", "origin",
 		"name of the remote to configure and resolve the default branch from")
+	cmd.Flags().IntVar(&opts.slots, "slots", defaultSlotCount,
+		"ensure slot-1 through slot-N exist; extra slots are kept")
 
 	return cmd
 }
 
 func (o *adoptOptions) run(cmd *cobra.Command) error {
+	if err := validateSlotCount(o.slots); err != nil {
+		return err
+	}
+
 	target, err := filepath.Abs(o.path)
 	if err != nil {
 		return fmt.Errorf("resolving path for %s: %w", o.path, err)
@@ -54,7 +61,7 @@ func (o *adoptOptions) run(cmd *cobra.Command) error {
 	// Reuse the same upward walk `wt go`/`wt list` use, so "already adopted" is judged
 	// identically everywhere.
 	if root, err := repo.FindRepoRootFrom(target); err == nil {
-		return adoptInPlace(cmd, root, o.remote, o.dryRun)
+		return adoptInPlace(cmd, root, o.remote, o.slots, o.dryRun)
 	}
 
 	isBare, err := isBareRepo(target)
@@ -78,12 +85,12 @@ func (o *adoptOptions) run(cmd *cobra.Command) error {
 		)
 	}
 
-	return convertShapeB(cmd, target, bareChild, o.remote, o.dryRun)
+	return convertShapeB(cmd, target, bareChild, o.remote, o.slots, o.dryRun)
 }
 
 // adoptInPlace handles shape (a): target (or an ancestor) already has the wt fingerprint.
 // The rename/pointer/repair steps never apply here; only the idempotent fill-in does.
-func adoptInPlace(cmd *cobra.Command, root, remoteName string, dryRun bool) error {
+func adoptInPlace(cmd *cobra.Command, root, remoteName string, slots int, dryRun bool) error {
 	remotes, err := listRemotes(root)
 	if err != nil {
 		return err
@@ -92,7 +99,7 @@ func adoptInPlace(cmd *cobra.Command, root, remoteName string, dryRun bool) erro
 		return err
 	}
 
-	actions, err := fillIn(cmd, root, root, remoteName, dryRun, remotes)
+	actions, err := fillIn(cmd, root, root, remoteName, slots, dryRun, remotes)
 	if err != nil {
 		return err
 	}
@@ -108,7 +115,7 @@ func adoptInPlace(cmd *cobra.Command, root, remoteName string, dryRun bool) erro
 // alongside worktrees or unrelated files. It renames the bare repo to .bare, writes the
 // pointer file, repairs the worktree links broken by the rename, and then runs the same
 // idempotent fill-in that shape (a) uses.
-func convertShapeB(cmd *cobra.Command, target, bareDir, remoteName string, dryRun bool) error {
+func convertShapeB(cmd *cobra.Command, target, bareDir, remoteName string, slots int, dryRun bool) error {
 	stderr := cmd.ErrOrStderr()
 
 	// Worktree paths must be inventoried before the rename: git stores absolute paths in
@@ -160,7 +167,7 @@ func convertShapeB(cmd *cobra.Command, target, bareDir, remoteName string, dryRu
 		gitDir = target
 	}
 
-	_, err = fillIn(cmd, target, gitDir, remoteName, dryRun, remotes)
+	_, err = fillIn(cmd, target, gitDir, remoteName, slots, dryRun, remotes)
 	return err
 }
 
@@ -174,7 +181,9 @@ func convertShapeB(cmd *cobra.Command, target, bareDir, remoteName string, dryRu
 // dry-run, where root (the future .bare-holding directory) isn't a git repo yet and reads
 // must go against the bare repo at its original location instead. Every mutation always
 // targets root, and only ever runs when dryRun is false.
-func fillIn(cmd *cobra.Command, root, gitDir, remoteName string, dryRun bool, remotes []string) (int, error) {
+func fillIn(
+	cmd *cobra.Command, root, gitDir, remoteName string, slots int, dryRun bool, remotes []string,
+) (int, error) {
 	stderr := cmd.ErrOrStderr()
 	actionsTaken := 0
 
@@ -283,7 +292,7 @@ func fillIn(cmd *cobra.Command, root, gitDir, remoteName string, dryRun bool, re
 	now := time.Now().UTC().Truncate(time.Second)
 	stateChanged := false
 
-	for n := 1; n <= defaultSlotCount; n++ {
+	for n := 1; n <= slots; n++ {
 		slotName := fmt.Sprintf("slot-%d", n)
 
 		if slotNameBranchExists(gitDir, slotName) {

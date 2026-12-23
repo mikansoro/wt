@@ -13,32 +13,54 @@ import (
 	"wt/internal/repo"
 )
 
-// defaultSlotCount is the fixed size of the slot pool created by `wt clone`. It is not
-// user-configurable (see agent-plan.md §12).
+// defaultSlotCount is the slot pool size `wt clone` and `wt adopt` create when --slots is not
+// given. The live count is never stored; it is however many slot-N worktrees exist.
 const defaultSlotCount = 6
 
+// maxSlotCount bounds --slots and `wt resize` so a typo can't create thousands of worktrees.
+const maxSlotCount = 64
+
+func validateSlotCount(n int) error {
+	if n < 1 || n > maxSlotCount {
+		return fmt.Errorf("slot count must be between 1 and %d, got %d", maxSlotCount, n)
+	}
+
+	return nil
+}
+
 type cloneOptions struct {
-	url string
-	dir string
+	url   string
+	dir   string
+	slots int
 }
 
 // NewCloneCommand builds `wt clone <repo-url> [dir]`.
 func NewCloneCommand() *cobra.Command {
-	return &cobra.Command{
+	opts := &cloneOptions{}
+
+	cmd := &cobra.Command{
 		Use:   "clone <repo-url> [dir]",
 		Short: "Bare-clone a repo and create the main worktree plus the slot pool",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts := &cloneOptions{url: args[0]}
+			opts.url = args[0]
 			if len(args) == 2 {
 				opts.dir = args[1]
 			}
 			return opts.run(cmd)
 		},
 	}
+
+	cmd.Flags().IntVar(&opts.slots, "slots", defaultSlotCount, "number of slots to create")
+
+	return cmd
 }
 
 func (o *cloneOptions) run(cmd *cobra.Command) error {
+	if err := validateSlotCount(o.slots); err != nil {
+		return err
+	}
+
 	url := o.url
 
 	// Every git invocation runs with -C <target-dir>, which would make git resolve a
@@ -108,7 +130,7 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 	now := time.Now().UTC().Truncate(time.Second)
 	st := &repo.State{Version: 1, Slots: map[string]repo.SlotEntry{}}
 
-	for n := 1; n <= defaultSlotCount; n++ {
+	for n := 1; n <= o.slots; n++ {
 		slotName := fmt.Sprintf("slot-%d", n)
 
 		if _, _, err := git.Run(root, "worktree", "add", "--detach", slotName, branch); err != nil {
