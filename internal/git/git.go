@@ -67,8 +67,9 @@ type Worktree struct {
 	Branch   string // short branch name; "" if detached
 	Detached bool
 
-	// Prunable is set when git still has the worktree registered but its directory is gone.
-	// Such an entry stays listed until `git worktree prune` runs.
+	// Prunable is set when git still has the worktree registered but can no longer find its
+	// .git file, usually because the directory is gone. Such an entry stays listed until
+	// `git worktree prune` runs.
 	Prunable bool
 }
 

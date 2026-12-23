@@ -70,11 +70,19 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 	// always unregisters it and counts only the slots that exist.
 	var present, missing []repo.Slot
 	for _, s := range repo.Slots(root, wts) {
-		if s.Worktree.Prunable {
-			missing = append(missing, s)
-		} else {
+		if !s.Worktree.Prunable {
 			present = append(present, s)
+			continue
 		}
+
+		// git also marks a worktree prunable when its directory exists but lost its .git file,
+		// e.g. after a tool recreated a deleted slot. `git worktree remove` refuses that case.
+		if _, err := os.Lstat(s.Worktree.Path); err == nil {
+			return fmt.Errorf("%s exists but is no longer a git worktree; move %s aside and retry",
+				s.Name, s.Worktree.Path)
+		}
+
+		missing = append(missing, s)
 	}
 
 	var victims []repo.Slot

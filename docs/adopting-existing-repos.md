@@ -15,8 +15,10 @@ Run `--dry-run` first; it prints every step it would take (as `would: ...` lines
 touching anything, and exits 0 whether or not there's work to do. Running it for real converts the repo
 in place and is safe to re-run: an already-adopted repo reports "nothing to do" instead of repeating work.
 
-Adopt creates any missing `slot-1` through `slot-6`. Pass `--slots N` for a different count. Existing slots
-numbered above N are kept; use `wt resize` to remove them.
+Converting a repo creates `slot-1` through `slot-6`; pass `--slots N` for a different count. Re-running adopt on
+a repo already in wt's layout only fills gaps up to its highest existing slot, so it never undoes `wt resize`.
+With an explicit `--slots N` it ensures `slot-1` through `slot-N` exist. Slots numbered above N are kept; use
+`wt resize` to remove them.
 
 A few things `wt adopt` deliberately does not do:
 

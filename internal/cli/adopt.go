@@ -61,7 +61,15 @@ func (o *adoptOptions) run(cmd *cobra.Command) error {
 	// Reuse the same upward walk `wt go`/`wt list` use, so "already adopted" is judged
 	// identically everywhere.
 	if root, err := repo.FindRepoRootFrom(target); err == nil {
-		return adoptInPlace(cmd, root, o.remote, o.slots, o.dryRun)
+		slots := o.slots
+		if !cmd.Flags().Changed("slots") {
+			slots, err = existingSlotCount(root)
+			if err != nil {
+				return err
+			}
+		}
+
+		return adoptInPlace(cmd, root, o.remote, slots, o.dryRun)
 	}
 
 	isBare, err := isBareRepo(target)
@@ -533,4 +541,21 @@ func headNeedsAlignment(dir, branch string) (bool, error) {
 	}
 
 	return strings.TrimSpace(stdout) != "refs/heads/"+branch, nil
+}
+
+// existingSlotCount is the default pool size when adopt re-runs on a repo already in wt's
+// layout: enough to fill gaps up to the highest existing slot. The count is never stored, so
+// defaulting to defaultSlotCount here would undo an earlier `--slots` or `wt resize`.
+func existingSlotCount(root string) (int, error) {
+	wts, err := git.GetWorktrees(root)
+	if err != nil {
+		return 0, err
+	}
+
+	slots := repo.Slots(root, wts)
+	if len(slots) == 0 {
+		return defaultSlotCount, nil
+	}
+
+	return min(slots[len(slots)-1].Number, maxSlotCount), nil
 }

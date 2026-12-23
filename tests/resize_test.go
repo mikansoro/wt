@@ -556,6 +556,14 @@ func TestResizeRelativeWorktreePathsKeepSubmoduleCheck(t *testing.T) {
 		t.Fatalf("wt resize 3: exit=%d stderr=%q", code, stderr)
 	}
 
+	gitdir, err := os.ReadFile(filepath.Join(r.root, ".bare", "worktrees", "slot-3", "gitdir"))
+	if err != nil {
+		t.Fatalf("reading slot-3 gitdir: %v", err)
+	}
+	if filepath.IsAbs(strings.TrimSpace(string(gitdir))) {
+		t.Skip("this git does not support worktree.useRelativePaths")
+	}
+
 	slot := filepath.Join(r.root, "slot-3")
 	runGit(t, slot, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
 	if err := os.RemoveAll(slot); err != nil {
@@ -567,6 +575,33 @@ func TestResizeRelativeWorktreePathsKeepSubmoduleCheck(t *testing.T) {
 		t.Fatalf("wt resize 3 with relative gitdir and submodules under deleted slot-3: exit=%d, want 2; stderr=%q",
 			code, stderr)
 	}
+
+	// An unmatched registration also exits 2, so check the registration was found and read.
+	if !strings.Contains(stderr, "submodule git dirs") || strings.Contains(stderr, "could not be found") {
+		t.Fatalf("resize did not find slot-3's registration through its relative gitdir; stderr=%q", stderr)
+	}
+}
+
+func TestResizeRefusesPrunableSlotThatStillExists(t *testing.T) {
+	root := cloneRepo(t)
+
+	// A tool recreating a deleted slot leaves a plain directory git still lists as prunable.
+	slot := filepath.Join(root, "slot-6")
+	if err := os.RemoveAll(slot); err != nil {
+		t.Fatalf("removing slot-6: %v", err)
+	}
+	if err := os.MkdirAll(slot, 0o755); err != nil {
+		t.Fatalf("recreating slot-6: %v", err)
+	}
+
+	for _, args := range [][]string{{"resize", "--dry-run", "6"}, {"resize", "6"}} {
+		_, stderr, code := runWT(t, root, args...)
+		if code != 1 || !strings.Contains(stderr, "no longer a git worktree") {
+			t.Fatalf("wt %v: exit=%d, want 1 naming the stale slot; stderr=%q", args, code, stderr)
+		}
+	}
+
+	requireDirExists(t, slot)
 }
 
 func TestGoThroughSymlinkedRootKeepsUnpushedCheck(t *testing.T) {
@@ -633,4 +668,23 @@ func TestResizeExplainsWhatWouldBeLost(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, "notes.txt") {
 		t.Fatalf("wt resize 5 without a TTY should name notes.txt: exit=%d stderr=%q", code, stderr)
 	}
+}
+
+func TestAdoptKeepsResizedPool(t *testing.T) {
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, root, "resize", "3")
+	if code != 0 {
+		t.Fatalf("wt resize 3: exit=%d stderr=%q", code, stderr)
+	}
+
+	runGit(t, root, "worktree", "remove", "slot-2")
+
+	_, stderr, code = runWT(t, root, "adopt")
+	if code != 0 {
+		t.Fatalf("wt adopt: exit=%d stderr=%q", code, stderr)
+	}
+
+	// Adopt fills the gap at slot-2 but must not regrow the pool to the default six.
+	requireSlots(t, root, slotRange(1, 3)...)
 }
