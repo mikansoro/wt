@@ -284,7 +284,7 @@ func TestAdoptShapeAPartial(t *testing.T) {
 		Slots:   map[string]wtSlotEntry{"slot-1": {LastUsed: oldTimestamp}},
 	})
 
-	_, stderr, code := runWT(t, base, "adopt")
+	_, stderr, code := runWT(t, base, "adopt", "--slots", "6")
 	if code != 0 {
 		t.Fatalf("wt adopt: exit=%d stderr=%q", code, stderr)
 	}

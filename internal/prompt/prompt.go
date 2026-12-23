@@ -20,7 +20,9 @@ var ErrAborted = errors.New("aborted at safety prompt")
 func Confirm(text string) (bool, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return false, fmt.Errorf("no controlling terminal available to confirm: %w", ErrAborted)
+		// Without the prompt text the user can't tell what needed confirming.
+		return false, fmt.Errorf("%s\nno controlling terminal available to confirm: %w",
+			strings.TrimSpace(text), ErrAborted)
 	}
 	defer func() { _ = tty.Close() }()
 

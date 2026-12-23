@@ -14,6 +14,7 @@ commands:
   list                     show worktree status (aliases: ls, status)
   prune                    release slots whose branches are merged on the remote
   release [slot|branch]    return a slot to the idle pool (alias: free)
+  resize <count>           grow or shrink the slot pool
   shell-init               print shell integration
   version                  print the build version`
 
@@ -21,7 +22,7 @@ commands:
 func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "wt",
-		Short:         "Manage git worktrees as a fixed pool of reusable slots",
+		Short:         "Manage git worktrees as a pool of reusable slots",
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args:          cobra.NoArgs,
@@ -37,6 +38,7 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(NewListCommand())
 	root.AddCommand(NewPruneCommand())
 	root.AddCommand(NewReleaseCommand())
+	root.AddCommand(NewResizeCommand())
 	root.AddCommand(NewShellInitCommand())
 	root.AddCommand(NewVersionCommand())
 

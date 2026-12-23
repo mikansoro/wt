@@ -25,12 +25,52 @@ func FindRepoRoot() (string, error) {
 	return FindRepoRootFrom(dir)
 }
 
+// IsRootChild reports whether path names a direct child of root.
+//
+// git stores each worktree path as it was spelled when the worktree was added, while root is
+// spelled however the user reached it. Either side may go through a symlink, so a string
+// mismatch falls back to comparing the directories themselves.
+func IsRootChild(root, path string) bool {
+	return sameDir(root, filepath.Dir(path))
+}
+
+// IsSlotPath reports whether path names the slot called name under root, by the same
+// identity rule as IsRootChild.
+func IsSlotPath(root, name, path string) bool {
+	return filepath.Base(path) == name && IsRootChild(root, path)
+}
+
+// sameDir reports whether a and b name the same existing directory, however each is spelled.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+
+	bInfo, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+
+	return os.SameFile(aInfo, bInfo)
+}
+
 // FindRepoRootFrom walks upward from dir looking for the first directory that contains
 // both a .bare directory and a .git regular file — the unique fingerprint of a repo laid
 // out by `wt clone` (see agent-plan.md §5). FindRepoRoot is the common case, starting from
 // the current working directory; `wt adopt` uses this directly to detect whether a target
 // path or one of its ancestors is already fingerprinted.
+//
+// dir is canonicalized first: os.Getwd returns the shell's symlinked $PWD spelling, while
+// `git worktree list` reports canonical paths, and every "is this worktree a child of
+// root?" comparison downstream assumes the two agree.
 func FindRepoRootFrom(dir string) (string, error) {
+	dir = git.CanonicalPath(dir)
+
 	for {
 		bareInfo, bareErr := os.Stat(filepath.Join(dir, ".bare"))
 		gitInfo, gitErr := os.Stat(filepath.Join(dir, ".git"))

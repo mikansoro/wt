@@ -144,7 +144,7 @@ func (o *releaseOptions) run(cmd *cobra.Command, arg string) error {
 // slot/worktree name (a child of root) or a branch name mapped via `git worktree list`.
 func resolveReleaseTarget(root string, wts []git.Worktree, arg string) (*git.Worktree, error) {
 	for i := range wts {
-		if filepath.Dir(wts[i].Path) == root && filepath.Base(wts[i].Path) == arg {
+		if repo.IsRootChild(root, wts[i].Path) && filepath.Base(wts[i].Path) == arg {
 			return &wts[i], nil
 		}
 	}
@@ -165,7 +165,9 @@ func worktreeForCWD(wts []git.Worktree) (*git.Worktree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("getting working directory: %w", err)
 	}
-	cwd = filepath.Clean(cwd)
+	// Getwd follows the shell's $PWD, which may spell the path through a symlink;
+	// worktree paths from git are canonical, so canonicalize before comparing.
+	cwd = git.CanonicalPath(filepath.Clean(cwd))
 
 	for i := range wts {
 		wtPath := filepath.Clean(wts[i].Path)

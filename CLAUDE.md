@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-`wt` is a single-binary CLI (Go; Cobra for the command tree, standard library for everything else) that manages git worktrees as a **fixed pool of reusable slots** rather than one worktree per branch. `agent-plan.md` is the authoritative, section-numbered specification for *behavior*; its file layout and stdlib-only notes are superseded by the Go CLI standards imported above. Consult the plan before changing any command's semantics.
+`wt` is a single-binary CLI (Go; Cobra for the command tree, standard library for everything else) that manages git worktrees as a **pool of reusable slots** rather than one worktree per branch. `agent-plan.md` is the authoritative, section-numbered specification for *behavior*; its file layout and stdlib-only notes are superseded by the Go CLI standards imported above. Consult the plan before changing any command's semantics.
 
 ## Commands
 
@@ -23,11 +23,11 @@ Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s
 
 **Never reimplement git logic.** `wt` shells out to the `git` binary via `os/exec`, composes porcelain commands, and layers slot bookkeeping, safety checks, and shell integration on top. The only runtime dependency is `git` on `$PATH`.
 
-**Slot pool model.** `wt clone` produces a repo root that is *not* itself a worktree: a `.bare/` bare repo, a `.git` regular file containing `gitdir: ./.bare`, a `main/` worktree, and `slot-1/`…`slot-6/` worktrees (count is the constant `defaultSlotCount = 6`, not configurable). Idle slots sit at **detached HEAD**. `wt go <branch>` assigns a branch to the least-recently-used slot; `wt release` returns a slot to the idle pool.
+**Slot pool model.** `wt clone` produces a repo root that is *not* itself a worktree: a `.bare/` bare repo, a `.git` regular file containing `gitdir: ./.bare`, a `main/` worktree, and `slot-1/`…`slot-N/` worktrees (`--slots N` on `clone`/`adopt`, default `defaultSlotCount = 6`; `wt resize` grows or shrinks the pool). The count is never stored: it is however many `slot-N` worktrees git reports directly under the root. Idle slots sit at **detached HEAD**. `wt go <branch>` assigns a branch to the least-recently-used slot; `wt release` returns a slot to the idle pool.
 
 **Git is the single source of truth.** Live worktree/branch state always comes from `git worktree list --porcelain`. The only metadata `wt` persists is LRU recency in `.bare/wt.json` (`{"slots": {"slot-N": {"last_used": <RFC3339 UTC>}}}`). Treat `wt.json` as hints only: tolerate it missing or naming slots that no longer exist, and never crash if a slot was removed out-of-band. Writes are atomic (`wt.json.tmp` + `os.Rename`). `main` is never in `slots` and never eligible for LRU selection.
 
-**Repo root discovery** (works from root, `main/`, or any slot): walk upward to the first directory containing **both** a `.bare/` directory and a `.git` regular file. Every git invocation then uses `git -C <explicit-path>` so behavior never depends on CWD.
+**Repo root discovery** (works from root, `main/`, or any slot): walk upward to the first directory containing **both** a `.bare/` directory and a `.git` regular file. Every git invocation then uses `git -C <explicit-path>` so behavior never depends on CWD. Paths are compared canonically: the shell's `$PWD` (and therefore `os.Getwd`) can spell a directory through a symlink while git reports worktree paths resolved, so the repo root, the cwd, and paths parsed from porcelain all pass through `git.CanonicalPath` before any comparison.
 
 **Output contract (critical).** A subprocess can't change its parent shell's CWD, so `wt go` prints the target slot's absolute path as the *only* thing on **stdout**; all human chatter goes to **stderr**. `wt shell-init` emits a shell wrapper function that captures stdout and runs `cd`. Prompts must read/write `/dev/tty` directly (never stdin/stdout), so they work while stdout is captured.
 
@@ -43,7 +43,7 @@ Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s
 ## File layout
 
 - `cmd/wt/main.go` — minimal wiring: git-on-PATH check, `Execute()`, error → stderr, exit-code mapping (`prompt.ErrAborted` → 2, anything else → 1)
-- `internal/cli/` — one Cobra `NewXCommand()` factory per subcommand (`adopt`, `clone`, `go`, `list`, `release`, `shell-init`, `version`), `root.go` (SilenceErrors/SilenceUsage, default completion cmd disabled), `shell.go` (wrapper + completion scripts as const strings)
+- `internal/cli/` — one Cobra `NewXCommand()` factory per subcommand (`adopt`, `clone`, `go`, `list`, `release`, `resize`, `shell-init`, `version`), `root.go` (SilenceErrors/SilenceUsage, default completion cmd disabled), `shell.go` (wrapper + completion scripts as const strings)
 - `internal/git/` — `git.Run` wrapper (`Error.Error()` returns git's stderr verbatim), `Worktree` type, porcelain parsers
 - `internal/repo/` — root discovery, default branch, `wt.json` state, LRU `PickSlot`, `SafetyReport`
 - `internal/prompt/` — `/dev/tty` confirmation, `ErrAborted` sentinel

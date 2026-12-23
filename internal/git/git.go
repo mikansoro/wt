@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -66,6 +67,11 @@ type Worktree struct {
 	Head     string // commit SHA
 	Branch   string // short branch name; "" if detached
 	Detached bool
+
+	// Prunable is set when git still has the worktree registered but can no longer find its
+	// .git file, usually because the directory is gone. Such an entry stays listed until
+	// `git worktree prune` runs.
+	Prunable bool
 }
 
 // GetWorktrees runs `git -C root worktree list --porcelain` and parses it. Each record is:
@@ -73,6 +79,7 @@ type Worktree struct {
 //	worktree <path>
 //	HEAD <sha>
 //	branch refs/heads/<name>   (or a bare "detached" line)
+//	prunable <reason>          (optional)
 //	<blank line ends the record>
 func GetWorktrees(root string) ([]Worktree, error) {
 	stdout, _, err := Run(root, "worktree", "list", "--porcelain")
@@ -89,7 +96,7 @@ func GetWorktrees(root string) ([]Worktree, error) {
 			if current != nil {
 				worktrees = append(worktrees, *current)
 			}
-			current = &Worktree{Path: strings.TrimPrefix(line, "worktree ")}
+			current = &Worktree{Path: CanonicalPath(strings.TrimPrefix(line, "worktree "))}
 		case strings.HasPrefix(line, "HEAD "):
 			if current != nil {
 				current.Head = strings.TrimPrefix(line, "HEAD ")
@@ -102,6 +109,10 @@ func GetWorktrees(root string) ([]Worktree, error) {
 		case line == "detached":
 			if current != nil {
 				current.Detached = true
+			}
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			if current != nil {
+				current.Prunable = true
 			}
 		case line == "":
 			if current != nil {
@@ -116,4 +127,17 @@ func GetWorktrees(root string) ([]Worktree, error) {
 	}
 
 	return worktrees, nil
+}
+
+// CanonicalPath returns p with every symlink component resolved, or p unchanged when
+// resolution fails (for example when the path does not exist). Shells leave $PWD — and
+// therefore os.Getwd — pointing at the symlinked spelling of a directory, while git
+// reports worktree paths canonically, so any path that will be compared against another
+// must pass through here first.
+func CanonicalPath(p string) string {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return p
+	}
+	return resolved
 }
