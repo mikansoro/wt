@@ -73,7 +73,7 @@ func (o *pruneOptions) run(cmd *cobra.Command) error {
 		return err
 	}
 
-	candidates, err := classifySlots(root, wts, target)
+	candidates, err := classifySlots(root, wts, base, target)
 	if err != nil {
 		return err
 	}
@@ -147,11 +147,11 @@ func (o *pruneOptions) confirmText(n int) string {
 // change on the branch is already in target, and the worktree has no uncommitted or
 // untracked files. Merge status is checked against the branch tip, so commits added after
 // the merge keep the slot out.
-func classifySlots(root string, wts []git.Worktree, target string) ([]pruneCandidate, error) {
+func classifySlots(root string, wts []git.Worktree, base, target string) ([]pruneCandidate, error) {
 	var candidates []pruneCandidate
 
 	for _, wt := range wts {
-		if filepath.Dir(wt.Path) != root || wt.Detached {
+		if !repo.IsRootChild(root, wt.Path) || wt.Detached {
 			continue
 		}
 
@@ -162,7 +162,7 @@ func classifySlots(root string, wts []git.Worktree, target string) ([]pruneCandi
 
 		c := pruneCandidate{name: name, path: wt.Path, branch: wt.Branch}
 
-		pushed, err := repo.HasUpstreamConfig(root, wt.Branch)
+		pushed, err := repo.HasUpstreamConfig(root, wt.Branch, base)
 		if err != nil {
 			return nil, err
 		}

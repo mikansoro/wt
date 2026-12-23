@@ -12,10 +12,13 @@ import (
 // upstream ref still exists. A branch that was never pushed cannot have been merged on the
 // remote, and a fresh branch cut from the default branch would otherwise look merged
 // because its tip is an ancestor of the default branch.
-func HasUpstreamConfig(root, branch string) (bool, error) {
-	_, _, err := git.Run(root, "config", "--get", "branch."+branch+".merge")
+//
+// An upstream that points at defaultBranch does not count. `git switch -c topic origin/main`
+// sets one, and the branch has still never been pushed.
+func HasUpstreamConfig(root, branch, defaultBranch string) (bool, error) {
+	stdout, _, err := git.Run(root, "config", "--get", "branch."+branch+".merge")
 	if err == nil {
-		return true, nil
+		return strings.TrimSpace(stdout) != "refs/heads/"+defaultBranch, nil
 	}
 
 	if exitCode(err) == 1 {
@@ -34,7 +37,11 @@ func HasUpstreamConfig(root, branch string) (bool, error) {
 // commit. That fallback is a heuristic: a squash edited at merge time, or one whose context
 // lines changed on target before the merge, will not match.
 func IsMerged(root, branch, target string) (bool, error) {
-	_, _, err := git.Run(root, "merge-base", "--is-ancestor", branch, target)
+	// A bare name resolves to a tag of the same name before the branch, which would check
+	// the wrong commit.
+	ref := "refs/heads/" + branch
+
+	_, _, err := git.Run(root, "merge-base", "--is-ancestor", ref, target)
 	if err == nil {
 		return true, nil
 	}
@@ -42,7 +49,7 @@ func IsMerged(root, branch, target string) (bool, error) {
 		return false, err
 	}
 
-	stdout, _, err := git.Run(root, "merge-base", target, branch)
+	stdout, _, err := git.Run(root, "merge-base", target, ref)
 	if err != nil {
 		if exitCode(err) == 1 {
 			return false, nil
@@ -51,7 +58,7 @@ func IsMerged(root, branch, target string) (bool, error) {
 	}
 	base := strings.TrimSpace(stdout)
 
-	stdout, _, err = git.Run(root, "rev-parse", branch+"^{tree}", base+"^{tree}")
+	stdout, _, err = git.Run(root, "rev-parse", ref+"^{tree}", base+"^{tree}")
 	if err != nil {
 		return false, err
 	}

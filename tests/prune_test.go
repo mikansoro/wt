@@ -167,4 +167,47 @@ func TestPrune(t *testing.T) {
 			t.Fatalf("unmerged or skipped branches were deleted")
 		}
 	})
+
+	t.Run("branch tracking the default branch is not merged", func(t *testing.T) {
+		root := cloneRepo(t)
+
+		stdout, stderr, code := runWT(t, root, "go", "holder")
+		if code != 0 {
+			t.Fatalf("wt go holder: exit=%d stderr=%q", code, stderr)
+		}
+		slot := assertSingleLinePath(t, stdout)
+		runGit(t, slot, "checkout", "-b", "tracking", "--track", "origin/main")
+
+		_, stderr, code = runWT(t, root, "prune", "--yes", "--delete-branch")
+		if code != 0 {
+			t.Fatalf("wt prune --yes --delete-branch: exit=%d stderr=%q", code, stderr)
+		}
+
+		if head := runGit(t, slot, "rev-parse", "--abbrev-ref", "HEAD"); head != "tracking" {
+			t.Fatalf("slot is on %q, want it untouched on tracking; stderr=%q", head, stderr)
+		}
+	})
+
+	t.Run("tag named like the branch does not hide unmerged commits", func(t *testing.T) {
+		root := cloneRepo(t)
+
+		stdout, stderr, code := runWT(t, root, "go", "v2")
+		if code != 0 {
+			t.Fatalf("wt go v2: exit=%d stderr=%q", code, stderr)
+		}
+		slot := assertSingleLinePath(t, stdout)
+
+		commitFile(t, slot, "v2-1.txt")
+		runGit(t, slot, "push", "-u", "origin", "refs/heads/v2")
+		runGit(t, slot, "tag", "v2", "origin/main")
+
+		_, stderr, code = runWT(t, root, "prune", "--yes", "--delete-branch")
+		if code != 0 {
+			t.Fatalf("wt prune --yes --delete-branch: exit=%d stderr=%q", code, stderr)
+		}
+
+		if head := runGit(t, slot, "symbolic-ref", "HEAD"); head != "refs/heads/v2" {
+			t.Fatalf("slot is on %q, want it untouched on refs/heads/v2; stderr=%q", head, stderr)
+		}
+	})
 }
