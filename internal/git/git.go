@@ -67,6 +67,11 @@ type Worktree struct {
 	Head     string // commit SHA
 	Branch   string // short branch name; "" if detached
 	Detached bool
+
+	// Prunable is set when git still has the worktree registered but can no longer find its
+	// .git file, usually because the directory is gone. Such an entry stays listed until
+	// `git worktree prune` runs.
+	Prunable bool
 }
 
 // GetWorktrees runs `git -C root worktree list --porcelain` and parses it. Each record is:
@@ -74,6 +79,7 @@ type Worktree struct {
 //	worktree <path>
 //	HEAD <sha>
 //	branch refs/heads/<name>   (or a bare "detached" line)
+//	prunable <reason>          (optional)
 //	<blank line ends the record>
 func GetWorktrees(root string) ([]Worktree, error) {
 	stdout, _, err := Run(root, "worktree", "list", "--porcelain")
@@ -103,6 +109,10 @@ func GetWorktrees(root string) ([]Worktree, error) {
 		case line == "detached":
 			if current != nil {
 				current.Detached = true
+			}
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			if current != nil {
+				current.Prunable = true
 			}
 		case line == "":
 			if current != nil {

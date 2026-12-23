@@ -70,7 +70,7 @@ func (o *goOptions) run(cmd *cobra.Command, branch string) error {
 	}
 	slotPath := filepath.Join(root, slotName)
 
-	detached, currentBranch := slotOccupant(wts, slotPath)
+	detached, currentBranch := slotOccupant(root, wts, slotName)
 
 	report, err := repo.SlotSafetyReport(slotPath, detached)
 	if err != nil {
@@ -113,12 +113,11 @@ func (o *goOptions) run(cmd *cobra.Command, branch string) error {
 	return err
 }
 
-// slotOccupant reports whether the slot at slotPath is currently detached, and the branch
+// slotOccupant reports whether the slot named slotName is currently detached, and the branch
 // it holds if not. A slot with no matching worktree entry is treated as detached.
-func slotOccupant(wts []git.Worktree, slotPath string) (detached bool, branch string) {
-	clean := filepath.Clean(slotPath)
+func slotOccupant(root string, wts []git.Worktree, slotName string) (detached bool, branch string) {
 	for _, wt := range wts {
-		if filepath.Clean(wt.Path) == clean {
+		if repo.IsSlotPath(root, slotName, wt.Path) {
 			return wt.Detached, wt.Branch
 		}
 	}

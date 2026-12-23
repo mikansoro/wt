@@ -25,13 +25,16 @@ const wrapperFunction = `wt() {
 // names, run through git so it works from anywhere inside the repo (see agent-plan.md §8).
 const wtBranchListCmd = `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null | sed 's|^origin/||' | sort -u`
 
+// wtSlotListCmd enumerates the repo's slot-N worktrees, since the pool size varies per repo.
+const wtSlotListCmd = `git worktree list --porcelain 2>/dev/null | sed -n 's|^worktree .*/\(slot-[0-9][0-9]*\)$|\1|p'`
+
 const bashCompletion = `_wt() {
   local cur cmd
   cur="${COMP_WORDS[COMP_CWORD]}"
   cmd="${COMP_WORDS[1]}"
 
   if [[ ${COMP_CWORD} -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "adopt clone go g list ls status release free shell-init version" -- "${cur}") )
+    COMPREPLY=( $(compgen -W "adopt clone go g list ls status release free resize shell-init version" -- "${cur}") )
     return 0
   fi
 
@@ -40,7 +43,7 @@ const bashCompletion = `_wt() {
       COMPREPLY=( $(compgen -W "$(_wt_branches)" -- "${cur}") )
       ;;
     release|free)
-      COMPREPLY=( $(compgen -W "$(_wt_branches) main slot-1 slot-2 slot-3 slot-4 slot-5 slot-6" -- "${cur}") )
+      COMPREPLY=( $(compgen -W "$(_wt_branches) main $(_wt_slots)" -- "${cur}") )
       ;;
     *)
       COMPREPLY=()
@@ -52,6 +55,10 @@ _wt_branches() {
   ` + wtBranchListCmd + `
 }
 
+_wt_slots() {
+  ` + wtSlotListCmd + `
+}
+
 # complete is missing from bash builds without programmable completion (e.g. nixpkgs'
 # non-interactive bash); the wrapper must still be safe to eval there.
 if command -v complete >/dev/null 2>&1; then
@@ -61,7 +68,7 @@ fi
 
 const zshCompletion = `_wt() {
   local -a subcommands
-  subcommands=(adopt clone go g list ls status release free shell-init version)
+  subcommands=(adopt clone go g list ls status release free resize shell-init version)
 
   if (( CURRENT == 2 )); then
     compadd -a subcommands
@@ -73,13 +80,17 @@ const zshCompletion = `_wt() {
       compadd -- $(_wt_branches)
       ;;
     release|free)
-      compadd -- $(_wt_branches) main slot-1 slot-2 slot-3 slot-4 slot-5 slot-6
+      compadd -- $(_wt_branches) main $(_wt_slots)
       ;;
   esac
 }
 
 _wt_branches() {
   ` + wtBranchListCmd + `
+}
+
+_wt_slots() {
+  ` + wtSlotListCmd + `
 }
 
 # compdef only exists once compinit has run; if shell-init is eval'd earlier in .zshrc,

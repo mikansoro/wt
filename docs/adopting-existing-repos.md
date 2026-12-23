@@ -15,6 +15,11 @@ Run `--dry-run` first; it prints every step it would take (as `would: ...` lines
 touching anything, and exits 0 whether or not there's work to do. Running it for real converts the repo
 in place and is safe to re-run: an already-adopted repo reports "nothing to do" instead of repeating work.
 
+Converting a repo creates `slot-1` through `slot-6`; pass `--slots N` for a different count. On a repo already in
+wt's layout, adopt creates no slots unless `--slots N` is given, because `wt resize` owns the pool size. With
+`--slots N` it ensures `slot-1` through `slot-N` exist, and slots numbered above N are kept. If a conversion fails
+partway, fix the cause and re-run with `--slots N` to finish the pool.
+
 A few things `wt adopt` deliberately does not do:
 
 - It never touches worktrees that aren't named `main` or `slot-N`. A branch-named worktree keeps working
@@ -35,7 +40,7 @@ myrepo/                       ← repo root (plain directory, NOT itself a workt
 ├── .bare/                    ← the bare repository
 ├── .git                      ← regular FILE containing: gitdir: ./.bare
 ├── main/                     ← worktree checked out to the default branch
-├── slot-1/ … slot-6/         ← detached worktrees forming the slot pool
+├── slot-1/ … slot-N/         ← detached worktrees forming the slot pool
 ```
 
 ## Converting an existing repo by hand

@@ -94,9 +94,16 @@ func testEnv() []string {
 func runWT(t *testing.T, dir string, args ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 
+	return runWTEnv(t, dir, nil, args...)
+}
+
+// runWTEnv is runWT with extra environment entries appended to testEnv.
+func runWTEnv(t *testing.T, dir string, extraEnv []string, args ...string) (stdout, stderr string, exitCode int) {
+	t.Helper()
+
 	cmd := exec.Command(wtBinary, args...)
 	cmd.Dir = dir
-	cmd.Env = testEnv()
+	cmd.Env = append(testEnv(), extraEnv...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	var outBuf, errBuf bytes.Buffer

@@ -2,8 +2,8 @@
 
 A git-worktree manager, written in Go.
 
-`wt` manages a fixed pool of reusable worktrees ("slots") instead of one worktree per
-branch: each repo gets a `main` worktree plus six numbered slots, and `wt go <branch>`
+`wt` manages a pool of reusable worktrees ("slots") instead of one worktree per branch:
+each repo gets a `main` worktree plus numbered slots (six by default), and `wt go <branch>`
 assigns a branch to the least-recently-used slot, reusing slots after a safety check.
 
 ## Install
@@ -42,10 +42,11 @@ with `nixpkgs.overlays = [ wt.overlays.default ];`, then use `pkgs.wt` in
 | Command | Aliases | Purpose |
 |---|---|---|
 | `wt adopt [path]` | — | Convert an existing bare+worktrees repo into wt's layout, in place |
-| `wt clone <repo-url> [dir]` | — | Bare-clone a repo, create `main` + 6 slot worktrees |
+| `wt clone <repo-url> [dir]` | — | Bare-clone a repo, create `main` + slot worktrees (`--slots N`, default 6) |
 | `wt go <branch>` | `wt g` | Assign `<branch>` to a slot, print the slot path on stdout (for `cd`) |
 | `wt list` | `wt ls`, `wt status` | Show worktree → branch mapping and cleanliness |
 | `wt release [slot\|branch]` | `wt free` | Return a slot to the idle pool |
+| `wt resize <count>` | — | Grow or shrink the slot pool. Shrinking removes the highest-numbered slots, even ones holding a branch, and prompts before losing any work |
 | `wt shell-init` | — | Print shell integration (wrapper function + tab completion) |
 | `wt version` | — | Print build version |
 
@@ -63,7 +64,7 @@ myrepo/                       ← repo root (plain directory, NOT itself a workt
 ├── .bare/                    ← the bare repository
 ├── .git                      ← regular FILE containing: gitdir: ./.bare
 ├── main/                     ← worktree checked out to the default branch
-├── slot-1/ … slot-6/         ← worktrees, initially detached at the default branch HEAD
+├── slot-1/ … slot-N/         ← worktrees, initially detached at the default branch HEAD
 ```
 
 Slots start at a detached HEAD (idle). `git worktree list --porcelain` is always the
@@ -92,7 +93,7 @@ isn't a path (such as `wt go --help` usage text) is printed instead. Every other
 subcommand is passed through to the real `wt` binary unchanged.
 
 Once loaded, tab completion covers subcommand names, branch names (for `go`/`g` and
-`release`/`free`), and slot names (`main`, `slot-1`…`slot-6`, for `release`/`free`), for
+`release`/`free`), and slot names (`main` and every `slot-N` in the repo, for `release`/`free`), for
 both bash and zsh. Subcommands also have short aliases: `g` for `go`, `ls`/`status` for
 `list`, `free` for `release`. For example:
 

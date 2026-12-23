@@ -1,4 +1,4 @@
-// Command wt manages git worktrees as a fixed pool of reusable slots. See agent-plan.md
+// Command wt manages git worktrees as a pool of reusable slots. See agent-plan.md
 // for the full specification; this file is intentionally minimal wiring only.
 package main
 
