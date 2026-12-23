@@ -140,7 +140,7 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 			return err
 		}
 
-		force[i] = len(report.DirtyFiles) > 0
+		force[i] = report.NeedsForce()
 
 		if report.Clean(s.Worktree.Detached) {
 			if o.dryRun {
@@ -200,21 +200,58 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 //
 // It removes slots one at a time rather than running `git worktree prune`, which would also
 // unregister non-slot worktrees whose directory is only temporarily missing.
+//
+// A missing detached slot's registration still holds its HEAD, which may be the only ref to
+// commits made there. Every such prompt is answered before anything is unregistered.
 func (o *resizeOptions) unregisterMissing(cmd *cobra.Command, root string, slots []repo.Slot) ([]repo.Slot, error) {
 	stderr := cmd.ErrOrStderr()
 
-	var kept []repo.Slot
+	var kept, missing []repo.Slot
 	for _, s := range slots {
-		if !s.Worktree.Prunable {
+		if s.Worktree.Prunable {
+			missing = append(missing, s)
+		} else {
 			kept = append(kept, s)
-			continue
+		}
+	}
+
+	for _, s := range missing {
+		var orphaned []string
+		if s.Worktree.Detached && s.Worktree.Head != "" {
+			var err error
+			orphaned, err = repo.CommitsOnNoBranch(root, s.Worktree.Head)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		if o.dryRun {
-			fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
+			if len(orphaned) > 0 {
+				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing (needs confirmation)\n", s.Name)
+			} else {
+				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
+			}
 			continue
 		}
 
+		if len(orphaned) == 0 {
+			continue
+		}
+
+		proceed, err := prompt.Confirm(repo.MissingSlotPrompt(s.Name, orphaned))
+		if err != nil {
+			return nil, err
+		}
+		if !proceed {
+			return nil, prompt.ErrAborted
+		}
+	}
+
+	if o.dryRun {
+		return kept, nil
+	}
+
+	for _, s := range missing {
 		if _, _, err := git.Run(root, "worktree", "remove", s.Worktree.Path); err != nil {
 			return nil, err
 		}

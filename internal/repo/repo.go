@@ -36,7 +36,13 @@ func FindRepoRootFrom(dir string) (string, error) {
 		gitInfo, gitErr := os.Stat(filepath.Join(dir, ".git"))
 
 		if bareErr == nil && bareInfo.IsDir() && gitErr == nil && !gitInfo.IsDir() {
-			return dir, nil
+			// git reports worktree paths with symlinks resolved, and callers match those
+			// paths against the root, so the root must be resolved the same way.
+			resolved, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				return "", fmt.Errorf("resolving repo root %s: %w", dir, err)
+			}
+			return resolved, nil
 		}
 
 		parent := filepath.Dir(dir)

@@ -380,3 +380,71 @@ func TestResizeShrinkIgnoresShowUntrackedFilesConfig(t *testing.T) {
 		t.Fatalf("untracked file was lost: %v", err)
 	}
 }
+
+func TestResizeRefusesOrphaningDeletedDetachedSlotWithoutTTY(t *testing.T) {
+	root := cloneRepo(t)
+
+	slot := filepath.Join(root, "slot-6")
+	runGit(t, slot, "commit", "--allow-empty", "-m", "work on detached HEAD")
+	if err := os.RemoveAll(slot); err != nil {
+		t.Fatalf("removing slot-6: %v", err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "6")
+	if code != 2 {
+		t.Fatalf("wt resize 6 with orphan commits on deleted slot-6: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+}
+
+func TestResizeShrinkRefusesSubmoduleSlotWithoutTTY(t *testing.T) {
+	base := t.TempDir()
+
+	sub := filepath.Join(base, "sub.git")
+	subWork := filepath.Join(base, "sub-work")
+	runGit(t, base, "init", "--bare", "-b", "main", sub)
+	runGit(t, base, "init", "-b", "main", subWork)
+	runGit(t, subWork, "commit", "--allow-empty", "-m", "sub initial")
+	runGit(t, subWork, "push", sub, "main")
+
+	remote := filepath.Join(base, "remote.git")
+	work := filepath.Join(base, "work")
+	runGit(t, base, "init", "--bare", "-b", "main", remote)
+	runGit(t, base, "init", "-b", "main", work)
+	runGit(t, work, "-c", "protocol.file.allow=always", "submodule", "add", sub, "sub")
+	runGit(t, work, "commit", "-m", "add submodule")
+	runGit(t, work, "push", remote, "main")
+
+	root := filepath.Join(base, "repo")
+	_, stderr, code := runWT(t, base, "clone", "--slots", "3", remote, root)
+	if code != 0 {
+		t.Fatalf("wt clone: exit=%d stderr=%q", code, stderr)
+	}
+
+	runGit(t, filepath.Join(root, "slot-3"), "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	_, stderr, code = runWT(t, root, "resize", "1")
+	if code != 2 {
+		t.Fatalf("wt resize 1 with submodules in slot-3: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 3)...)
+}
+
+func TestResizeThroughSymlinkedRoot(t *testing.T) {
+	root := cloneRepo(t)
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatalf("symlinking %s: %v", root, err)
+	}
+
+	// Go's os.Getwd only reports the symlinked path when $PWD names it, as a shell sets it.
+	_, stderr, code := runWTEnv(t, link, []string{"PWD=" + link}, "resize", "4")
+	if code != 0 {
+		t.Fatalf("wt resize 4 via symlink: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 4)...)
+}

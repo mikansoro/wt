@@ -2,6 +2,7 @@ package repo
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -184,16 +185,24 @@ func OverwritePrompt(slotName, branch string, detached bool, report *SafetyRepor
 // beyond what reuse does. Reuse's `clean -fd` keeps ignored files; removal deletes them.
 //
 // Removal also deletes a detached slot's HEAD reflog, the only ref keeping commits made on
-// that detached HEAD reachable.
+// that detached HEAD reachable. It deletes initialized submodules' git dirs too, which live
+// under the slot's admin dir.
 type RemovalReport struct {
 	*SafetyReport
 	IgnoredFiles    []string
 	OrphanedCommits []string
+	HasSubmodules   bool
 }
 
 // Clean reports whether removing this slot would lose nothing.
 func (r *RemovalReport) Clean(detached bool) bool {
-	return r.SafetyReport.Clean(detached) && len(r.IgnoredFiles) == 0 && len(r.OrphanedCommits) == 0
+	return r.SafetyReport.Clean(detached) &&
+		len(r.IgnoredFiles) == 0 && len(r.OrphanedCommits) == 0 && !r.HasSubmodules
+}
+
+// NeedsForce reports whether `git worktree remove` will refuse this slot without --force.
+func (r *RemovalReport) NeedsForce() bool {
+	return len(r.DirtyFiles) > 0 || r.HasSubmodules
 }
 
 // SlotRemovalReport runs the reuse safety check plus the removal-only checks against
@@ -217,14 +226,34 @@ func SlotRemovalReport(slotPath string, detached bool) (*RemovalReport, error) {
 	}
 
 	if detached {
-		stdout, _, err = git.Run(slotPath, "rev-list", "--oneline", "HEAD", "--not", "--branches", "--remotes")
+		report.OrphanedCommits, err = CommitsOnNoBranch(slotPath, "HEAD")
 		if err != nil {
 			return nil, err
 		}
-		report.OrphanedCommits = git.SplitLines(stdout)
+	}
+
+	// git refuses to remove a worktree whose admin dir holds a modules/ directory, which is
+	// where `git submodule update --init` puts each submodule's git dir.
+	stdout, _, err = git.Run(slotPath, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(strings.TrimSpace(stdout), "modules")); err == nil {
+		report.HasSubmodules = true
 	}
 
 	return report, nil
+}
+
+// CommitsOnNoBranch lists the commits reachable from rev that no local or remote-tracking
+// branch reaches, one `--oneline` entry each. dir is any directory inside the repo.
+func CommitsOnNoBranch(dir, rev string) ([]string, error) {
+	stdout, _, err := git.Run(dir, "rev-list", "--oneline", rev, "--not", "--branches", "--remotes")
+	if err != nil {
+		return nil, err
+	}
+
+	return git.SplitLines(stdout), nil
 }
 
 // RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot whose
@@ -247,9 +276,24 @@ func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport)
 		fmt.Fprintf(&b, "  - %d commit(s) on no branch: %s\n",
 			len(report.OrphanedCommits), strings.Join(report.OrphanedCommits, "; "))
 	}
+	if report.HasSubmodules {
+		fmt.Fprint(&b, "  - initialized submodules; their git dirs and any unpushed submodule commits\n")
+	}
 
 	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost,\n")
 	fmt.Fprint(&b, "as will commits on no branch; branch refs survive. [y/N] ")
+
+	return b.String()
+}
+
+// MissingSlotPrompt renders the confirmation text shown before `wt resize` unregisters a
+// slot whose directory is already gone but whose HEAD still holds commits on no branch.
+func MissingSlotPrompt(slotName string, orphaned []string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "%s was deleted, but its HEAD keeps commits that are on no branch\n", slotName)
+	fmt.Fprintf(&b, "  - %d commit(s): %s\n", len(orphaned), strings.Join(orphaned, "; "))
+	fmt.Fprint(&b, "Unregister it? Those commits become unreachable. [y/N] ")
 
 	return b.String()
 }
