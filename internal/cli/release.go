@@ -141,7 +141,7 @@ func (o *releaseOptions) run(cmd *cobra.Command, arg string) error {
 // slot/worktree name (a child of root) or a branch name mapped via `git worktree list`.
 func resolveReleaseTarget(root string, wts []git.Worktree, arg string) (*git.Worktree, error) {
 	for i := range wts {
-		if filepath.Dir(wts[i].Path) == root && filepath.Base(wts[i].Path) == arg {
+		if repo.IsRootChild(root, wts[i].Path) && filepath.Base(wts[i].Path) == arg {
 			return &wts[i], nil
 		}
 	}

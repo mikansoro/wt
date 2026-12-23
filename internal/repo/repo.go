@@ -25,6 +25,30 @@ func FindRepoRoot() (string, error) {
 	return FindRepoRootFrom(dir)
 }
 
+// IsRootChild reports whether path names a direct child of root.
+//
+// git stores each worktree path as it was spelled when the worktree was added, while root is
+// spelled however the user reached it. Either side may go through a symlink, so a string
+// mismatch falls back to comparing the directories themselves.
+func IsRootChild(root, path string) bool {
+	parent := filepath.Dir(path)
+	if parent == root {
+		return true
+	}
+
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+
+	parentInfo, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+
+	return os.SameFile(rootInfo, parentInfo)
+}
+
 // FindRepoRootFrom walks upward from dir looking for the first directory that contains
 // both a .bare directory and a .git regular file — the unique fingerprint of a repo laid
 // out by `wt clone` (see agent-plan.md §5). FindRepoRoot is the common case, starting from
@@ -36,13 +60,7 @@ func FindRepoRootFrom(dir string) (string, error) {
 		gitInfo, gitErr := os.Stat(filepath.Join(dir, ".git"))
 
 		if bareErr == nil && bareInfo.IsDir() && gitErr == nil && !gitInfo.IsDir() {
-			// git reports worktree paths with symlinks resolved, and callers match those
-			// paths against the root, so the root must be resolved the same way.
-			resolved, err := filepath.EvalSymlinks(dir)
-			if err != nil {
-				return "", fmt.Errorf("resolving repo root %s: %w", dir, err)
-			}
-			return resolved, nil
+			return dir, nil
 		}
 
 		parent := filepath.Dir(dir)

@@ -47,7 +47,7 @@ func Slots(root string, wts []git.Worktree) []Slot {
 	var slots []Slot
 
 	for _, wt := range wts {
-		if filepath.Dir(wt.Path) != root {
+		if !IsRootChild(root, wt.Path) {
 			continue
 		}
 
@@ -80,7 +80,7 @@ func PickSlot(root string, wts []git.Worktree, s *State) (string, bool) {
 	var idle, occupied []candidate
 
 	for _, wt := range wts {
-		if filepath.Dir(wt.Path) != root {
+		if !IsRootChild(root, wt.Path) {
 			continue
 		}
 
@@ -185,24 +185,26 @@ func OverwritePrompt(slotName, branch string, detached bool, report *SafetyRepor
 // beyond what reuse does. Reuse's `clean -fd` keeps ignored files; removal deletes them.
 //
 // Removal also deletes a detached slot's HEAD reflog, the only ref keeping commits made on
-// that detached HEAD reachable. It deletes initialized submodules' git dirs too, which live
-// under the slot's admin dir.
+// that detached HEAD reachable. It deletes submodule git dirs too, whether they sit in the
+// slot's own git dir under modules/ or are embedded in the working tree as <path>/.git.
 type RemovalReport struct {
 	*SafetyReport
 	IgnoredFiles    []string
 	OrphanedCommits []string
-	HasSubmodules   bool
+	Submodules      []string
+	HasModules      bool
 }
 
 // Clean reports whether removing this slot would lose nothing.
 func (r *RemovalReport) Clean(detached bool) bool {
 	return r.SafetyReport.Clean(detached) &&
-		len(r.IgnoredFiles) == 0 && len(r.OrphanedCommits) == 0 && !r.HasSubmodules
+		len(r.IgnoredFiles) == 0 && len(r.OrphanedCommits) == 0 &&
+		len(r.Submodules) == 0 && !r.HasModules
 }
 
 // NeedsForce reports whether `git worktree remove` will refuse this slot without --force.
 func (r *RemovalReport) NeedsForce() bool {
-	return len(r.DirtyFiles) > 0 || r.HasSubmodules
+	return len(r.DirtyFiles) > 0 || len(r.Submodules) > 0 || r.HasModules
 }
 
 // SlotRemovalReport runs the reuse safety check plus the removal-only checks against
@@ -232,17 +234,129 @@ func SlotRemovalReport(slotPath string, detached bool) (*RemovalReport, error) {
 		}
 	}
 
-	// git refuses to remove a worktree whose admin dir holds a modules/ directory, which is
-	// where `git submodule update --init` puts each submodule's git dir.
-	stdout, _, err = git.Run(slotPath, "rev-parse", "--absolute-git-dir")
+	report.Submodules, err = populatedGitlinks(slotPath)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(strings.TrimSpace(stdout), "modules")); err == nil {
-		report.HasSubmodules = true
+
+	report.HasModules, err = hasModulesDir(slotPath)
+	if err != nil {
+		return nil, err
 	}
 
 	return report, nil
+}
+
+// MissingSlotReport is what unregistering a slot whose directory is already gone would
+// destroy. The working tree is gone, but the slot's registration still holds its HEAD and
+// any submodule git dirs under modules/.
+type MissingSlotReport struct {
+	OrphanedCommits []string
+	HasModules      bool
+}
+
+// Clean reports whether unregistering this slot would lose nothing.
+func (r *MissingSlotReport) Clean() bool {
+	return len(r.OrphanedCommits) == 0 && !r.HasModules
+}
+
+// SlotMissingReport inspects the registration of a slot whose directory is gone. root is the
+// repo root; wt is the slot's porcelain entry.
+func SlotMissingReport(root string, wt git.Worktree) (*MissingSlotReport, error) {
+	report := &MissingSlotReport{}
+
+	if wt.Detached && wt.Head != "" {
+		var err error
+		report.OrphanedCommits, err = CommitsOnNoBranch(root, wt.Head)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	adminDir, err := adminDirFor(root, wt.Path)
+	if err != nil {
+		return nil, err
+	}
+	if adminDir != "" {
+		report.HasModules, err = hasModulesDir(root, "--git-dir="+adminDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return report, nil
+}
+
+// hasModulesDir reports whether a worktree's git dir holds modules/, where git keeps
+// submodule git dirs. git resolves the location itself. With no gitDirArgs it checks the git
+// dir of the worktree at dir; a registration whose worktree is gone is named with --git-dir.
+func hasModulesDir(dir string, gitDirArgs ...string) (bool, error) {
+	args := append(gitDirArgs, "rev-parse", "--path-format=absolute", "--git-path", "modules")
+
+	stdout, _, err := git.Run(dir, args...)
+	if err != nil {
+		return false, err
+	}
+
+	_, statErr := os.Stat(strings.TrimSpace(stdout))
+
+	return statErr == nil, nil
+}
+
+// populatedGitlinks lists the submodule paths in slotPath's index that are checked out,
+// which git detects the same way: a gitlink entry whose path holds a .git file or dir.
+func populatedGitlinks(slotPath string) ([]string, error) {
+	stdout, _, err := git.Run(slotPath, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+
+	var paths []string
+	for _, entry := range strings.Split(stdout, "\x00") {
+		meta, path, ok := strings.Cut(entry, "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+
+		if _, err := os.Lstat(filepath.Join(slotPath, path, ".git")); err == nil {
+			paths = append(paths, path)
+		}
+	}
+
+	return paths, nil
+}
+
+// adminDirFor finds the .bare/worktrees/<id> registration for the worktree at wtPath. The id
+// is usually the slot name but git picks another when it collides, so it is found by the
+// gitdir file pointing back at the worktree. It returns "" when no registration matches.
+func adminDirFor(root, wtPath string) (string, error) {
+	stdout, _, err := git.Run(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+
+	worktreesDir := filepath.Join(strings.TrimSpace(stdout), "worktrees")
+
+	entries, err := os.ReadDir(worktreesDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("reading %s: %w", worktreesDir, err)
+	}
+
+	want := filepath.Join(wtPath, ".git")
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(worktreesDir, e.Name(), "gitdir"))
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(string(data)) == want {
+			return filepath.Join(worktreesDir, e.Name()), nil
+		}
+	}
+
+	return "", nil
 }
 
 // CommitsOnNoBranch lists the commits reachable from rev that no local or remote-tracking
@@ -276,8 +390,11 @@ func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport)
 		fmt.Fprintf(&b, "  - %d commit(s) on no branch: %s\n",
 			len(report.OrphanedCommits), strings.Join(report.OrphanedCommits, "; "))
 	}
-	if report.HasSubmodules {
-		fmt.Fprint(&b, "  - initialized submodules; their git dirs and any unpushed submodule commits\n")
+	if len(report.Submodules) > 0 {
+		fmt.Fprintf(&b, "  - checked-out submodules (%s), with any unpushed submodule commits\n",
+			strings.Join(report.Submodules, ", "))
+	} else if report.HasModules {
+		fmt.Fprint(&b, "  - submodule git dirs, with any unpushed submodule commits\n")
 	}
 
 	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost,\n")
@@ -287,13 +404,19 @@ func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport)
 }
 
 // MissingSlotPrompt renders the confirmation text shown before `wt resize` unregisters a
-// slot whose directory is already gone but whose HEAD still holds commits on no branch.
-func MissingSlotPrompt(slotName string, orphaned []string) string {
+// slot whose directory is already gone but whose registration still holds unique data.
+func MissingSlotPrompt(slotName string, report *MissingSlotReport) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "%s was deleted, but its HEAD keeps commits that are on no branch\n", slotName)
-	fmt.Fprintf(&b, "  - %d commit(s): %s\n", len(orphaned), strings.Join(orphaned, "; "))
-	fmt.Fprint(&b, "Unregister it? Those commits become unreachable. [y/N] ")
+	fmt.Fprintf(&b, "%s was deleted, but its registration still holds data\n", slotName)
+	if len(report.OrphanedCommits) > 0 {
+		fmt.Fprintf(&b, "  - %d commit(s) on no branch: %s\n",
+			len(report.OrphanedCommits), strings.Join(report.OrphanedCommits, "; "))
+	}
+	if report.HasModules {
+		fmt.Fprint(&b, "  - submodule git dirs, with any unpushed submodule commits\n")
+	}
+	fmt.Fprint(&b, "Unregister it? That data will be lost. [y/N] ")
 
 	return b.String()
 }

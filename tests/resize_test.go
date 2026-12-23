@@ -398,7 +398,15 @@ func TestResizeRefusesOrphaningDeletedDetachedSlotWithoutTTY(t *testing.T) {
 	requireSlots(t, root, slotRange(1, 6)...)
 }
 
-func TestResizeShrinkRefusesSubmoduleSlotWithoutTTY(t *testing.T) {
+// submoduleRepo is a wt repo whose default branch carries a submodule at "sub".
+type submoduleRepo struct {
+	root   string
+	subURL string
+}
+
+func newSubmoduleRepo(t *testing.T, slots int) submoduleRepo {
+	t.Helper()
+
 	base := t.TempDir()
 
 	sub := filepath.Join(base, "sub.git")
@@ -417,19 +425,61 @@ func TestResizeShrinkRefusesSubmoduleSlotWithoutTTY(t *testing.T) {
 	runGit(t, work, "push", remote, "main")
 
 	root := filepath.Join(base, "repo")
-	_, stderr, code := runWT(t, base, "clone", "--slots", "3", remote, root)
+	_, stderr, code := runWT(t, base, "clone", "--slots", fmt.Sprint(slots), remote, root)
 	if code != 0 {
 		t.Fatalf("wt clone: exit=%d stderr=%q", code, stderr)
 	}
 
-	runGit(t, filepath.Join(root, "slot-3"), "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	return submoduleRepo{root: root, subURL: sub}
+}
 
-	_, stderr, code = runWT(t, root, "resize", "1")
+func TestResizeShrinkRefusesSubmoduleSlotWithoutTTY(t *testing.T) {
+	r := newSubmoduleRepo(t, 3)
+
+	runGit(t, filepath.Join(r.root, "slot-3"), "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	_, stderr, code := runWT(t, r.root, "resize", "1")
 	if code != 2 {
 		t.Fatalf("wt resize 1 with submodules in slot-3: exit=%d, want 2; stderr=%q", code, stderr)
 	}
 
-	requireSlots(t, root, slotRange(1, 3)...)
+	requireSlots(t, r.root, slotRange(1, 3)...)
+}
+
+func TestResizeShrinkRefusesEmbeddedSubmoduleWithoutTTY(t *testing.T) {
+	r := newSubmoduleRepo(t, 3)
+
+	// A submodule cloned in place keeps its git dir at sub/.git, so the slot's own git dir
+	// has no modules/ entry. git still refuses to remove the slot without --force.
+	slot := filepath.Join(r.root, "slot-3")
+	if err := os.Remove(filepath.Join(slot, "sub")); err != nil {
+		t.Fatalf("removing empty submodule dir: %v", err)
+	}
+	runGit(t, slot, "clone", "-q", r.subURL, "sub")
+
+	_, stderr, code := runWT(t, r.root, "resize", "1")
+	if code != 2 {
+		t.Fatalf("wt resize 1 with embedded submodule in slot-3: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, r.root, slotRange(1, 3)...)
+}
+
+func TestResizeRefusesDroppingDeletedSlotSubmodulesWithoutTTY(t *testing.T) {
+	r := newSubmoduleRepo(t, 3)
+
+	slot := filepath.Join(r.root, "slot-3")
+	runGit(t, slot, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	if err := os.RemoveAll(slot); err != nil {
+		t.Fatalf("removing slot-3: %v", err)
+	}
+
+	_, stderr, code := runWT(t, r.root, "resize", "3")
+	if code != 2 {
+		t.Fatalf("wt resize 3 with submodule git dirs under deleted slot-3: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, r.root, slotRange(1, 3)...)
 }
 
 func TestResizeThroughSymlinkedRoot(t *testing.T) {
@@ -444,6 +494,28 @@ func TestResizeThroughSymlinkedRoot(t *testing.T) {
 	_, stderr, code := runWTEnv(t, link, []string{"PWD=" + link}, "resize", "4")
 	if code != 0 {
 		t.Fatalf("wt resize 4 via symlink: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 4)...)
+}
+
+func TestResizeAfterRepoMovedBehindSymlink(t *testing.T) {
+	root := cloneRepo(t)
+
+	// git keeps each worktree path as spelled at add time. Moving the repo and leaving a
+	// symlink at the old spot keeps those paths valid, but they no longer resolve to the
+	// directory the root is found at.
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatalf("moving repo: %v", err)
+	}
+	if err := os.Symlink(moved, root); err != nil {
+		t.Fatalf("symlinking old path: %v", err)
+	}
+
+	_, stderr, code := runWTEnv(t, moved, []string{"PWD=" + moved}, "resize", "4")
+	if code != 0 {
+		t.Fatalf("wt resize 4 from moved root: exit=%d stderr=%q", code, stderr)
 	}
 
 	requireSlots(t, root, slotRange(1, 4)...)

@@ -419,7 +419,7 @@ func classifyWorktrees(root string, wts []git.Worktree) (
 	slotPresent = map[string]bool{}
 
 	for _, w := range wts {
-		if filepath.Dir(w.Path) != root {
+		if !repo.IsRootChild(root, w.Path) {
 			continue
 		}
 

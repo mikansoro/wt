@@ -44,7 +44,7 @@ func runList(cmd *cobra.Command) error {
 
 	var displayed []git.Worktree
 	for _, wt := range wts {
-		if filepath.Dir(wt.Path) != root {
+		if !repo.IsRootChild(root, wt.Path) {
 			continue
 		}
 
