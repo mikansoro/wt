@@ -58,6 +58,27 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 
 	slots := repo.Slots(root, wts)
 
+	// A slot deleted out-of-band is still registered with git. It would inflate the count,
+	// fail the safety report, and block re-adding a worktree at its path, so clear those
+	// registrations first. git only prunes entries whose directory is already gone.
+	if hasPrunable(slots) {
+		if o.dryRun {
+			fmt.Fprintln(cmd.ErrOrStderr(), "would: prune worktrees whose directory is missing")
+			slots = withoutPrunable(slots)
+		} else {
+			if _, _, err := git.Run(root, "worktree", "prune"); err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), "pruned worktrees whose directory is missing")
+
+			wts, err = git.GetWorktrees(root)
+			if err != nil {
+				return err
+			}
+			slots = repo.Slots(root, wts)
+		}
+	}
+
 	switch {
 	case o.count > len(slots):
 		return o.grow(cmd, root, slots)
@@ -135,9 +156,14 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 			return err
 		}
 
+		ignored, err := repo.IgnoredFiles(s.Worktree.Path)
+		if err != nil {
+			return err
+		}
+
 		force[i] = len(report.DirtyFiles) > 0
 
-		if report.Clean(s.Worktree.Detached) {
+		if report.Clean(s.Worktree.Detached) && len(ignored) == 0 {
 			if o.dryRun {
 				fmt.Fprintf(stderr, "would: remove %s\n", s.Name)
 			}
@@ -149,7 +175,9 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 			continue
 		}
 
-		proceed, err := prompt.Confirm(repo.RemovePrompt(s.Name, s.Worktree.Branch, s.Worktree.Detached, report))
+		text := repo.RemovePrompt(s.Name, s.Worktree.Branch, s.Worktree.Detached, report, ignored)
+
+		proceed, err := prompt.Confirm(text)
 		if err != nil {
 			return err
 		}
@@ -187,4 +215,25 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 	}
 
 	return nil
+}
+
+func hasPrunable(slots []repo.Slot) bool {
+	for _, s := range slots {
+		if s.Worktree.Prunable {
+			return true
+		}
+	}
+
+	return false
+}
+
+func withoutPrunable(slots []repo.Slot) []repo.Slot {
+	var kept []repo.Slot
+	for _, s := range slots {
+		if !s.Worktree.Prunable {
+			kept = append(kept, s)
+		}
+	}
+
+	return kept
 }

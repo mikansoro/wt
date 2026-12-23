@@ -23,7 +23,7 @@ go build -o wt ./cmd/wt
 | `wt go <branch>` | `wt g` | Assign `<branch>` to a slot, print the slot path on stdout (for `cd`) |
 | `wt list` | `wt ls`, `wt status` | Show worktree → branch mapping and cleanliness |
 | `wt release [slot\|branch]` | `wt free` | Return a slot to the idle pool |
-| `wt resize <count>` | — | Grow or shrink the slot pool; prompts before removing a dirty or unpushed slot |
+| `wt resize <count>` | — | Grow or shrink the slot pool; prompts before removing a slot with dirty, ignored, or unpushed work |
 | `wt shell-init` | — | Print shell integration (wrapper function + tab completion) |
 | `wt version` | — | Print build version |
 

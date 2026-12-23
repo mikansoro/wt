@@ -38,7 +38,10 @@ type Slot struct {
 }
 
 // Slots returns every slot-N worktree directly under root, sorted by ascending number.
-// Gaps in the numbering are allowed; a slot removed out-of-band simply isn't listed.
+// Gaps in the numbering are allowed.
+//
+// A slot whose directory was deleted out-of-band is still listed, with Worktree.Prunable set,
+// until `git worktree prune` runs.
 func Slots(root string, wts []git.Worktree) []Slot {
 	var slots []Slot
 
@@ -177,14 +180,41 @@ func OverwritePrompt(slotName, branch string, detached bool, report *SafetyRepor
 	return b.String()
 }
 
+// IgnoredFiles lists the gitignored paths in slotPath. `git worktree remove` deletes them
+// along with the directory, while the reuse path's `clean -fd` keeps them, so only removal
+// needs this check. Ignored directories are reported once, not file by file.
+func IgnoredFiles(slotPath string) ([]string, error) {
+	stdout, _, err := git.Run(slotPath, "status", "--porcelain", "--ignored")
+	if err != nil {
+		return nil, err
+	}
+
+	var ignored []string
+	for _, line := range git.SplitLines(stdout) {
+		if path, ok := strings.CutPrefix(line, "!! "); ok {
+			ignored = append(ignored, path)
+		}
+	}
+
+	return ignored, nil
+}
+
 // RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot that
-// is dirty or holds a branch the remote doesn't have.
-func RemovePrompt(slotName, branch string, detached bool, report *SafetyReport) string {
+// is dirty, holds ignored files, or holds a branch the remote doesn't have.
+func RemovePrompt(slotName, branch string, detached bool, report *SafetyReport, ignored []string) string {
 	var b strings.Builder
 
-	writeSafetyDetails(&b, slotName, branch, detached, report)
+	if report.Clean(detached) {
+		fmt.Fprintf(&b, "%s has gitignored files\n", slotName)
+	} else {
+		writeSafetyDetails(&b, slotName, branch, detached, report)
+	}
 
-	fmt.Fprint(&b, "Remove this slot? Uncommitted/untracked work will be lost;\n")
+	if len(ignored) > 0 {
+		fmt.Fprintf(&b, "  - %d ignored paths (%s)\n", len(ignored), strings.Join(ignored, ", "))
+	}
+
+	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost;\n")
 	fmt.Fprint(&b, "the branch ref itself survives. [y/N] ")
 
 	return b.String()

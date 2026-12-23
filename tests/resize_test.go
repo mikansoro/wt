@@ -260,3 +260,55 @@ func TestShellInitCompletesDynamicSlots(t *testing.T) {
 		t.Fatalf("completion missing _wt_slots or resize:\n%s", stdout)
 	}
 }
+
+func TestResizeAfterOutOfBandRemoval(t *testing.T) {
+	root := cloneRepo(t)
+
+	if err := os.RemoveAll(filepath.Join(root, "slot-4")); err != nil {
+		t.Fatalf("removing slot-4: %v", err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "6")
+	if code != 0 {
+		t.Fatalf("wt resize 6 after rm -rf slot-4: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+	requireDirExists(t, filepath.Join(root, "slot-4"))
+
+	if err := os.RemoveAll(filepath.Join(root, "slot-6")); err != nil {
+		t.Fatalf("removing slot-6: %v", err)
+	}
+
+	_, stderr, code = runWT(t, root, "resize", "3")
+	if code != 0 {
+		t.Fatalf("wt resize 3 after rm -rf slot-6: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 3)...)
+}
+
+func TestResizeShrinkRefusesIgnoredFilesWithoutTTY(t *testing.T) {
+	root := cloneRepo(t)
+
+	slot := filepath.Join(root, "slot-6")
+	if err := os.WriteFile(filepath.Join(slot, ".gitignore"), []byte(".env\n"), 0o644); err != nil {
+		t.Fatalf("writing .gitignore: %v", err)
+	}
+	runGit(t, slot, "add", ".gitignore")
+	runGit(t, slot, "commit", "-m", "ignore .env")
+
+	secret := filepath.Join(slot, ".env")
+	if err := os.WriteFile(secret, []byte("TOKEN=1\n"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", secret, err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "5")
+	if code != 2 {
+		t.Fatalf("wt resize 5 with ignored .env in slot-6: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	if _, err := os.Stat(secret); err != nil {
+		t.Fatalf("ignored file was lost: %v", err)
+	}
+}
