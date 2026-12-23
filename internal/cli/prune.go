@@ -81,7 +81,7 @@ func (o *pruneOptions) run(cmd *cobra.Command) error {
 	stderr := cmd.ErrOrStderr()
 
 	if len(candidates) == 0 {
-		fmt.Fprintln(stderr, "no occupied slots")
+		_, _ = fmt.Fprintln(stderr, "no occupied slots")
 		return nil
 	}
 
@@ -97,7 +97,7 @@ func (o *pruneOptions) run(cmd *cobra.Command) error {
 	}
 
 	if len(releasable) == 0 {
-		fmt.Fprintln(stderr, "nothing to prune")
+		_, _ = fmt.Fprintln(stderr, "nothing to prune")
 		return nil
 	}
 
@@ -128,7 +128,7 @@ func (o *pruneOptions) run(cmd *cobra.Command) error {
 			}
 		}
 
-		fmt.Fprintf(stderr, "released %s\n", c.name)
+		_, _ = fmt.Fprintf(stderr, "released %s\n", c.name)
 	}
 
 	return recordRelease(root, released...)
@@ -198,7 +198,7 @@ func classifySlots(root string, wts []git.Worktree, target string) ([]pruneCandi
 
 func writePruneTable(out io.Writer, candidates []pruneCandidate, target string) error {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(w, "SLOT\tBRANCH\tSTATUS (vs %s)\n", target)
+	_, _ = fmt.Fprintf(w, "SLOT\tBRANCH\tSTATUS (vs %s)\n", target)
 
 	for _, c := range candidates {
 		status := "merged"
@@ -206,7 +206,7 @@ func writePruneTable(out io.Writer, candidates []pruneCandidate, target string) 
 			status = c.skip + ", skipped"
 		}
 
-		fmt.Fprintf(w, "%s\t%s\t%s\n", c.name, c.branch, status)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", c.name, c.branch, status)
 	}
 
 	return w.Flush()
