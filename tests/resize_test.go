@@ -3,6 +3,7 @@ package integration
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -79,8 +80,8 @@ func TestSlotCountBounds(t *testing.T) {
 			t.Fatalf("wt clone --slots %s: exit=%d, want 1; stderr=%q", bad, code, stderr)
 		}
 
-		_, stderr, code = runWT(t, root, "resize", bad)
-		if code != 1 {
+		_, stderr, code = runWT(t, root, "resize", "--", bad)
+		if code != 1 || !strings.Contains(stderr, "between 1 and") {
 			t.Fatalf("wt resize %s: exit=%d, want 1; stderr=%q", bad, code, stderr)
 		}
 	}
@@ -248,16 +249,38 @@ func TestAdoptSlotsFlag(t *testing.T) {
 }
 
 func TestShellInitCompletesDynamicSlots(t *testing.T) {
-	stdout, _, code := runWT(t, t.TempDir(), "shell-init")
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, root, "resize", "8")
+	if code != 0 {
+		t.Fatalf("wt resize 8: exit=%d stderr=%q", code, stderr)
+	}
+
+	script, _, code := runWT(t, root, "shell-init")
 	if code != 0 {
 		t.Fatalf("wt shell-init: exit=%d", code)
 	}
 
-	if strings.Contains(stdout, "slot-6") {
-		t.Fatalf("completion still hardcodes slot names:\n%s", stdout)
+	// Source the emitted bash integration and call the slot lister the completion uses.
+	cmd := exec.Command("bash", "-c", script+"\n_wt_slots")
+	cmd.Dir = root
+	cmd.Env = testEnv()
+
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("running _wt_slots: %v", err)
 	}
-	if !strings.Contains(stdout, "_wt_slots") || !strings.Contains(stdout, "resize") {
-		t.Fatalf("completion missing _wt_slots or resize:\n%s", stdout)
+
+	got := strings.Fields(string(out))
+	sort.Slice(got, func(i, j int) bool {
+		var a, b int
+		fmt.Sscanf(got[i], "slot-%d", &a)
+		fmt.Sscanf(got[j], "slot-%d", &b)
+		return a < b
+	})
+
+	if want := slotRange(1, 8); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("_wt_slots = %v, want %v", got, want)
 	}
 }
 
@@ -519,4 +542,95 @@ func TestResizeAfterRepoMovedBehindSymlink(t *testing.T) {
 	}
 
 	requireSlots(t, root, slotRange(1, 4)...)
+}
+
+func TestResizeRelativeWorktreePathsKeepSubmoduleCheck(t *testing.T) {
+	r := newSubmoduleRepo(t, 2)
+
+	// With relative paths, git writes each registration's gitdir file relative to itself
+	// while porcelain still reports absolute worktree paths.
+	runGit(t, r.root, "config", "worktree.useRelativePaths", "true")
+
+	_, stderr, code := runWT(t, r.root, "resize", "3")
+	if code != 0 {
+		t.Fatalf("wt resize 3: exit=%d stderr=%q", code, stderr)
+	}
+
+	slot := filepath.Join(r.root, "slot-3")
+	runGit(t, slot, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	if err := os.RemoveAll(slot); err != nil {
+		t.Fatalf("removing slot-3: %v", err)
+	}
+
+	_, stderr, code = runWT(t, r.root, "resize", "3")
+	if code != 2 {
+		t.Fatalf("wt resize 3 with relative gitdir and submodules under deleted slot-3: exit=%d, want 2; stderr=%q",
+			code, stderr)
+	}
+}
+
+func TestGoThroughSymlinkedRootKeepsUnpushedCheck(t *testing.T) {
+	remote := newRemote(t)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "repo")
+
+	_, stderr, code := runWT(t, parent, "clone", "--slots", "1", remote, root)
+	if code != 0 {
+		t.Fatalf("wt clone: exit=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runWT(t, root, "go", "feat-a")
+	if code != 0 {
+		t.Fatalf("wt go feat-a: exit=%d stderr=%q", code, stderr)
+	}
+	runGit(t, filepath.Join(root, "slot-1"), "commit", "--allow-empty", "-m", "unpushed")
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatalf("symlinking %s: %v", root, err)
+	}
+
+	_, stderr, code = runWTEnv(t, link, []string{"PWD=" + link}, "go", "feat-b")
+	if code != 2 {
+		t.Fatalf("wt go feat-b via symlink over unpushed slot-1: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	if branch := runGit(t, filepath.Join(root, "slot-1"), "branch", "--show-current"); branch != "feat-a" {
+		t.Fatalf("slot-1 is on %q, want feat-a", branch)
+	}
+}
+
+func TestResizeRefusesWhenCWDInsideVictim(t *testing.T) {
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, filepath.Join(root, "slot-6"), "resize", "4")
+	if code != 1 || !strings.Contains(stderr, "inside slot-") {
+		t.Fatalf("wt resize 4 from slot-6: exit=%d, want 1 naming the slot; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+}
+
+func TestResizeExplainsWhatWouldBeLost(t *testing.T) {
+	root := cloneRepo(t)
+
+	_, stderr, code := runWT(t, root, "resize", "--dry-run", "6")
+	if code != 0 || !strings.Contains(stderr, "already 6 slots") {
+		t.Fatalf("wt resize --dry-run 6: exit=%d stderr=%q", code, stderr)
+	}
+
+	dirty := filepath.Join(root, "slot-6", "notes.txt")
+	if err := os.WriteFile(dirty, []byte("draft\n"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", dirty, err)
+	}
+
+	_, stderr, code = runWT(t, root, "resize", "--dry-run", "5")
+	if code != 0 || !strings.Contains(stderr, "notes.txt") {
+		t.Fatalf("wt resize --dry-run 5 should list notes.txt: exit=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runWT(t, root, "resize", "5")
+	if code != 2 || !strings.Contains(stderr, "notes.txt") {
+		t.Fatalf("wt resize 5 without a TTY should name notes.txt: exit=%d stderr=%q", code, stderr)
+	}
 }

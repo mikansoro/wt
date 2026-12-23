@@ -31,22 +31,32 @@ func FindRepoRoot() (string, error) {
 // spelled however the user reached it. Either side may go through a symlink, so a string
 // mismatch falls back to comparing the directories themselves.
 func IsRootChild(root, path string) bool {
-	parent := filepath.Dir(path)
-	if parent == root {
+	return sameDir(root, filepath.Dir(path))
+}
+
+// IsSlotPath reports whether path names the slot called name under root, by the same
+// identity rule as IsRootChild.
+func IsSlotPath(root, name, path string) bool {
+	return filepath.Base(path) == name && IsRootChild(root, path)
+}
+
+// sameDir reports whether a and b name the same existing directory, however each is spelled.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
 		return true
 	}
 
-	rootInfo, err := os.Stat(root)
+	aInfo, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
 
-	parentInfo, err := os.Stat(parent)
+	bInfo, err := os.Stat(b)
 	if err != nil {
 		return false
 	}
 
-	return os.SameFile(rootInfo, parentInfo)
+	return os.SameFile(aInfo, bInfo)
 }
 
 // FindRepoRootFrom walks upward from dir looking for the first directory that contains

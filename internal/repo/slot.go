@@ -253,11 +253,15 @@ func SlotRemovalReport(slotPath string, detached bool) (*RemovalReport, error) {
 type MissingSlotReport struct {
 	OrphanedCommits []string
 	HasModules      bool
+
+	// Unverified is set when the registration could not be found, so its contents could not
+	// be checked. Unregistering is then treated as unsafe rather than as losing nothing.
+	Unverified bool
 }
 
 // Clean reports whether unregistering this slot would lose nothing.
 func (r *MissingSlotReport) Clean() bool {
-	return len(r.OrphanedCommits) == 0 && !r.HasModules
+	return len(r.OrphanedCommits) == 0 && !r.HasModules && !r.Unverified
 }
 
 // SlotMissingReport inspects the registration of a slot whose directory is gone. root is the
@@ -277,11 +281,14 @@ func SlotMissingReport(root string, wt git.Worktree) (*MissingSlotReport, error)
 	if err != nil {
 		return nil, err
 	}
-	if adminDir != "" {
-		report.HasModules, err = hasModulesDir(root, "--git-dir="+adminDir)
-		if err != nil {
-			return nil, err
-		}
+	if adminDir == "" {
+		report.Unverified = true
+		return report, nil
+	}
+
+	report.HasModules, err = hasModulesDir(root, "--git-dir="+adminDir)
+	if err != nil {
+		return nil, err
 	}
 
 	return report, nil
@@ -329,6 +336,10 @@ func populatedGitlinks(slotPath string) ([]string, error) {
 // adminDirFor finds the .bare/worktrees/<id> registration for the worktree at wtPath. The id
 // is usually the slot name but git picks another when it collides, so it is found by the
 // gitdir file pointing back at the worktree. It returns "" when no registration matches.
+//
+// git writes that file as an absolute path, or relative to the registration dir when
+// worktree.useRelativePaths is set. Either may spell the worktree through a different
+// symlink than porcelain does, so the match compares directories, not strings.
 func adminDirFor(root, wtPath string) (string, error) {
 	stdout, _, err := git.Run(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
@@ -345,14 +356,22 @@ func adminDirFor(root, wtPath string) (string, error) {
 		return "", fmt.Errorf("reading %s: %w", worktreesDir, err)
 	}
 
-	want := filepath.Join(wtPath, ".git")
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(worktreesDir, e.Name(), "gitdir"))
+		adminDir := filepath.Join(worktreesDir, e.Name())
+
+		data, err := os.ReadFile(filepath.Join(adminDir, "gitdir"))
 		if err != nil {
 			continue
 		}
-		if strings.TrimSpace(string(data)) == want {
-			return filepath.Join(worktreesDir, e.Name()), nil
+
+		dotGit := strings.TrimSpace(string(data))
+		if !filepath.IsAbs(dotGit) {
+			dotGit = filepath.Join(adminDir, dotGit)
+		}
+
+		registered := filepath.Dir(dotGit)
+		if IsSlotPath(filepath.Dir(wtPath), filepath.Base(wtPath), registered) {
+			return adminDir, nil
 		}
 	}
 
@@ -373,6 +392,19 @@ func CommitsOnNoBranch(dir, rev string) ([]string, error) {
 // RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot whose
 // RemovalReport is not clean.
 func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport) string {
+	var b strings.Builder
+
+	b.WriteString(RemoveDetails(slotName, branch, detached, report))
+
+	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost,\n")
+	fmt.Fprint(&b, "as will commits on no branch; branch refs survive. [y/N] ")
+
+	return b.String()
+}
+
+// RemoveDetails lists what removing the slot would lose, one line per kind, without the
+// question RemovePrompt asks. `wt resize --dry-run` prints it on its own.
+func RemoveDetails(slotName, branch string, detached bool, report *RemovalReport) string {
 	var b strings.Builder
 
 	if detached {
@@ -397,18 +429,20 @@ func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport)
 		fmt.Fprint(&b, "  - submodule git dirs, with any unpushed submodule commits\n")
 	}
 
-	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost,\n")
-	fmt.Fprint(&b, "as will commits on no branch; branch refs survive. [y/N] ")
-
 	return b.String()
 }
 
 // MissingSlotPrompt renders the confirmation text shown before `wt resize` unregisters a
-// slot whose directory is already gone but whose registration still holds unique data.
+// slot whose directory is already gone but whose registration may still hold unique data.
 func MissingSlotPrompt(slotName string, report *MissingSlotReport) string {
+	return MissingSlotDetails(slotName, report) + "Unregister it? That data will be lost. [y/N] "
+}
+
+// MissingSlotDetails lists what unregistering the slot would lose, without the question.
+func MissingSlotDetails(slotName string, report *MissingSlotReport) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "%s was deleted, but its registration still holds data\n", slotName)
+	fmt.Fprintf(&b, "%s was deleted, but unregistering it may still lose data\n", slotName)
 	if len(report.OrphanedCommits) > 0 {
 		fmt.Fprintf(&b, "  - %d commit(s) on no branch: %s\n",
 			len(report.OrphanedCommits), strings.Join(report.OrphanedCommits, "; "))
@@ -416,7 +450,9 @@ func MissingSlotPrompt(slotName string, report *MissingSlotReport) string {
 	if report.HasModules {
 		fmt.Fprint(&b, "  - submodule git dirs, with any unpushed submodule commits\n")
 	}
-	fmt.Fprint(&b, "Unregister it? That data will be lost. [y/N] ")
+	if report.Unverified {
+		fmt.Fprint(&b, "  - its registration under .bare/worktrees could not be found to check for submodules\n")
+	}
 
 	return b.String()
 }

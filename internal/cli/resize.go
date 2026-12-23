@@ -2,7 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -79,6 +82,10 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 		victims = present[o.count:]
 	}
 
+	if err := refuseCWDInside(victims); err != nil {
+		return err
+	}
+
 	// Every prompt is answered before anything changes, so declining any one of them leaves
 	// the pool exactly as it was.
 	unregisters, err := o.confirmMissing(cmd, root, missing)
@@ -97,6 +104,9 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 	if o.dryRun {
 		for _, name := range names {
 			fmt.Fprintf(cmd.ErrOrStderr(), "would: create %s\n", name)
+		}
+		if len(names) == 0 && len(removals) == 0 && len(unregisters) == 0 {
+			fmt.Fprintf(cmd.ErrOrStderr(), "already %d slots\n", len(present))
 		}
 		return nil
 	}
@@ -150,6 +160,7 @@ func (o *resizeOptions) confirmMissing(cmd *cobra.Command, root string, missing 
 				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
 			} else {
 				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing (needs confirmation)\n", s.Name)
+				fmt.Fprint(stderr, repo.MissingSlotDetails(s.Name, report))
 			}
 			continue
 		}
@@ -193,6 +204,7 @@ func (o *resizeOptions) confirmVictims(cmd *cobra.Command, victims []repo.Slot) 
 
 		if o.dryRun {
 			fmt.Fprintf(stderr, "would: remove %s (needs confirmation)\n", s.Name)
+			fmt.Fprint(stderr, repo.RemoveDetails(s.Name, s.Worktree.Branch, s.Worktree.Detached, report))
 			continue
 		}
 
@@ -288,6 +300,34 @@ func (o *resizeOptions) remove(cmd *cobra.Command, root string, removals []remov
 
 	if err := repo.SaveState(root, st); err != nil {
 		return fmt.Errorf("saving slot state: %w", err)
+	}
+
+	return nil
+}
+
+// refuseCWDInside fails when the current directory is inside a slot resize would remove.
+// Removing it would leave the user's shell in a deleted directory, where the next git or wt
+// command fails with a confusing getwd error.
+func refuseCWDInside(victims []repo.Slot) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("getting working directory: %w", err)
+	}
+
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return fmt.Errorf("resolving working directory: %w", err)
+	}
+
+	for _, s := range victims {
+		slotPath, err := filepath.EvalSymlinks(s.Worktree.Path)
+		if err != nil {
+			continue
+		}
+
+		if cwd == slotPath || strings.HasPrefix(cwd, slotPath+string(filepath.Separator)) {
+			return fmt.Errorf("current directory is inside %s, which resize would remove; cd out of it first", s.Name)
+		}
 	}
 
 	return nil
