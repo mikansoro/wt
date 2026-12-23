@@ -58,25 +58,9 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 
 	slots := repo.Slots(root, wts)
 
-	// A slot deleted out-of-band is still registered with git. It would inflate the count,
-	// fail the safety report, and block re-adding a worktree at its path, so clear those
-	// registrations first. git only prunes entries whose directory is already gone.
-	if hasPrunable(slots) {
-		if o.dryRun {
-			fmt.Fprintln(cmd.ErrOrStderr(), "would: prune worktrees whose directory is missing")
-			slots = withoutPrunable(slots)
-		} else {
-			if _, _, err := git.Run(root, "worktree", "prune"); err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.ErrOrStderr(), "pruned worktrees whose directory is missing")
-
-			wts, err = git.GetWorktrees(root)
-			if err != nil {
-				return err
-			}
-			slots = repo.Slots(root, wts)
-		}
+	slots, err = o.unregisterMissing(cmd, root, slots)
+	if err != nil {
+		return err
 	}
 
 	switch {
@@ -151,19 +135,14 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 	force := make([]bool, len(victims))
 
 	for i, s := range victims {
-		report, err := repo.SlotSafetyReport(s.Worktree.Path, s.Worktree.Detached)
-		if err != nil {
-			return err
-		}
-
-		ignored, err := repo.IgnoredFiles(s.Worktree.Path)
+		report, err := repo.SlotRemovalReport(s.Worktree.Path, s.Worktree.Detached)
 		if err != nil {
 			return err
 		}
 
 		force[i] = len(report.DirtyFiles) > 0
 
-		if report.Clean(s.Worktree.Detached) && len(ignored) == 0 {
+		if report.Clean(s.Worktree.Detached) {
 			if o.dryRun {
 				fmt.Fprintf(stderr, "would: remove %s\n", s.Name)
 			}
@@ -175,9 +154,7 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 			continue
 		}
 
-		text := repo.RemovePrompt(s.Name, s.Worktree.Branch, s.Worktree.Detached, report, ignored)
-
-		proceed, err := prompt.Confirm(text)
+		proceed, err := prompt.Confirm(repo.RemovePrompt(s.Name, s.Worktree.Branch, s.Worktree.Detached, report))
 		if err != nil {
 			return err
 		}
@@ -217,23 +194,32 @@ func (o *resizeOptions) shrink(cmd *cobra.Command, root string, slots []repo.Slo
 	return nil
 }
 
-func hasPrunable(slots []repo.Slot) bool {
-	for _, s := range slots {
-		if s.Worktree.Prunable {
-			return true
-		}
-	}
+// unregisterMissing drops git's registration for each slot whose directory was deleted
+// out-of-band. Left alone, such a slot inflates the count, fails the safety report, and
+// blocks re-adding a worktree at its path.
+//
+// It removes slots one at a time rather than running `git worktree prune`, which would also
+// unregister non-slot worktrees whose directory is only temporarily missing.
+func (o *resizeOptions) unregisterMissing(cmd *cobra.Command, root string, slots []repo.Slot) ([]repo.Slot, error) {
+	stderr := cmd.ErrOrStderr()
 
-	return false
-}
-
-func withoutPrunable(slots []repo.Slot) []repo.Slot {
 	var kept []repo.Slot
 	for _, s := range slots {
 		if !s.Worktree.Prunable {
 			kept = append(kept, s)
+			continue
 		}
+
+		if o.dryRun {
+			fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
+			continue
+		}
+
+		if _, _, err := git.Run(root, "worktree", "remove", s.Worktree.Path); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(stderr, "unregistered %s, whose directory is missing\n", s.Name)
 	}
 
-	return kept
+	return kept, nil
 }

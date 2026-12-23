@@ -143,7 +143,7 @@ func (r *SafetyReport) Clean(detached bool) bool {
 func SlotSafetyReport(slotPath string, detached bool) (*SafetyReport, error) {
 	report := &SafetyReport{}
 
-	stdout, _, err := git.Run(slotPath, "status", "--porcelain")
+	stdout, _, err := git.Run(slotPath, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return nil, err
 	}
@@ -180,42 +180,76 @@ func OverwritePrompt(slotName, branch string, detached bool, report *SafetyRepor
 	return b.String()
 }
 
-// IgnoredFiles lists the gitignored paths in slotPath. `git worktree remove` deletes them
-// along with the directory, while the reuse path's `clean -fd` keeps them, so only removal
-// needs this check. Ignored directories are reported once, not file by file.
-func IgnoredFiles(slotPath string) ([]string, error) {
-	stdout, _, err := git.Run(slotPath, "status", "--porcelain", "--ignored")
+// RemovalReport extends the reuse safety check with what `git worktree remove` destroys
+// beyond what reuse does. Reuse's `clean -fd` keeps ignored files; removal deletes them.
+//
+// Removal also deletes a detached slot's HEAD reflog, the only ref keeping commits made on
+// that detached HEAD reachable.
+type RemovalReport struct {
+	*SafetyReport
+	IgnoredFiles    []string
+	OrphanedCommits []string
+}
+
+// Clean reports whether removing this slot would lose nothing.
+func (r *RemovalReport) Clean(detached bool) bool {
+	return r.SafetyReport.Clean(detached) && len(r.IgnoredFiles) == 0 && len(r.OrphanedCommits) == 0
+}
+
+// SlotRemovalReport runs the reuse safety check plus the removal-only checks against
+// slotPath. Ignored directories are reported once, not file by file.
+func SlotRemovalReport(slotPath string, detached bool) (*RemovalReport, error) {
+	base, err := SlotSafetyReport(slotPath, detached)
 	if err != nil {
 		return nil, err
 	}
 
-	var ignored []string
+	report := &RemovalReport{SafetyReport: base}
+
+	stdout, _, err := git.Run(slotPath, "status", "--porcelain", "--untracked-files=normal", "--ignored")
+	if err != nil {
+		return nil, err
+	}
 	for _, line := range git.SplitLines(stdout) {
 		if path, ok := strings.CutPrefix(line, "!! "); ok {
-			ignored = append(ignored, path)
+			report.IgnoredFiles = append(report.IgnoredFiles, path)
 		}
 	}
 
-	return ignored, nil
+	if detached {
+		stdout, _, err = git.Run(slotPath, "rev-list", "--oneline", "HEAD", "--not", "--branches", "--remotes")
+		if err != nil {
+			return nil, err
+		}
+		report.OrphanedCommits = git.SplitLines(stdout)
+	}
+
+	return report, nil
 }
 
-// RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot that
-// is dirty, holds ignored files, or holds a branch the remote doesn't have.
-func RemovePrompt(slotName, branch string, detached bool, report *SafetyReport, ignored []string) string {
+// RemovePrompt renders the confirmation text shown before `wt resize` deletes a slot whose
+// RemovalReport is not clean.
+func RemovePrompt(slotName, branch string, detached bool, report *RemovalReport) string {
 	var b strings.Builder
 
-	if report.Clean(detached) {
-		fmt.Fprintf(&b, "%s has gitignored files\n", slotName)
+	if detached {
+		fmt.Fprintf(&b, "%s is idle but holds work that removing it would delete\n", slotName)
 	} else {
-		writeSafetyDetails(&b, slotName, branch, detached, report)
+		fmt.Fprintf(&b, "%s currently holds branch '%s'\n", slotName, branch)
 	}
 
-	if len(ignored) > 0 {
-		fmt.Fprintf(&b, "  - %d ignored paths (%s)\n", len(ignored), strings.Join(ignored, ", "))
+	writeSafetyLines(&b, detached, report.SafetyReport)
+
+	if len(report.IgnoredFiles) > 0 {
+		fmt.Fprintf(&b, "  - %d ignored paths (%s)\n", len(report.IgnoredFiles), strings.Join(report.IgnoredFiles, ", "))
+	}
+	if len(report.OrphanedCommits) > 0 {
+		fmt.Fprintf(&b, "  - %d commit(s) on no branch: %s\n",
+			len(report.OrphanedCommits), strings.Join(report.OrphanedCommits, "; "))
 	}
 
-	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost;\n")
-	fmt.Fprint(&b, "the branch ref itself survives. [y/N] ")
+	fmt.Fprint(&b, "Remove this slot? Uncommitted, untracked, and ignored files will be lost,\n")
+	fmt.Fprint(&b, "as will commits on no branch; branch refs survive. [y/N] ")
 
 	return b.String()
 }
@@ -227,6 +261,10 @@ func writeSafetyDetails(b *strings.Builder, slotName, branch string, detached bo
 		fmt.Fprintf(b, "%s currently holds branch '%s'\n", slotName, branch)
 	}
 
+	writeSafetyLines(b, detached, report)
+}
+
+func writeSafetyLines(b *strings.Builder, detached bool, report *SafetyReport) {
 	if len(report.DirtyFiles) > 0 {
 		fmt.Fprintf(b, "  - %d uncommitted files (%s)\n", len(report.DirtyFiles), strings.Join(report.DirtyFiles, ", "))
 	}

@@ -291,12 +291,16 @@ func TestResizeAfterOutOfBandRemoval(t *testing.T) {
 func TestResizeShrinkRefusesIgnoredFilesWithoutTTY(t *testing.T) {
 	root := cloneRepo(t)
 
-	slot := filepath.Join(root, "slot-6")
-	if err := os.WriteFile(filepath.Join(slot, ".gitignore"), []byte(".env\n"), 0o644); err != nil {
-		t.Fatalf("writing .gitignore: %v", err)
+	// info/exclude lives in the shared .bare, so the ignore rule needs no commit on the slot.
+	exclude := filepath.Join(root, ".bare", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatalf("creating info dir: %v", err)
 	}
-	runGit(t, slot, "add", ".gitignore")
-	runGit(t, slot, "commit", "-m", "ignore .env")
+	if err := os.WriteFile(exclude, []byte(".env\n"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", exclude, err)
+	}
+
+	slot := filepath.Join(root, "slot-6")
 
 	secret := filepath.Join(slot, ".env")
 	if err := os.WriteFile(secret, []byte("TOKEN=1\n"), 0o644); err != nil {
@@ -310,5 +314,69 @@ func TestResizeShrinkRefusesIgnoredFilesWithoutTTY(t *testing.T) {
 
 	if _, err := os.Stat(secret); err != nil {
 		t.Fatalf("ignored file was lost: %v", err)
+	}
+}
+
+func TestResizeShrinkKeepsOutsideMissingWorktree(t *testing.T) {
+	root := cloneRepo(t)
+
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	runGit(t, root, "worktree", "add", "--detach", outside, "main")
+	if err := os.RemoveAll(outside); err != nil {
+		t.Fatalf("removing %s: %v", outside, err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "slot-6")); err != nil {
+		t.Fatalf("removing slot-6: %v", err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "4")
+	if code != 0 {
+		t.Fatalf("wt resize 4: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 4)...)
+
+	found := false
+	for _, w := range listWorktrees(t, root) {
+		if resolvePath(t, filepath.Dir(w.Path)) == resolvePath(t, filepath.Dir(outside)) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("resize unregistered the non-slot worktree %s", outside)
+	}
+}
+
+func TestResizeShrinkRefusesDetachedCommitsWithoutTTY(t *testing.T) {
+	root := cloneRepo(t)
+
+	slot := filepath.Join(root, "slot-6")
+	runGit(t, slot, "commit", "--allow-empty", "-m", "work on detached HEAD")
+
+	_, stderr, code := runWT(t, root, "resize", "5")
+	if code != 2 {
+		t.Fatalf("wt resize 5 with a commit on detached slot-6: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 6)...)
+}
+
+func TestResizeShrinkIgnoresShowUntrackedFilesConfig(t *testing.T) {
+	root := cloneRepo(t)
+
+	runGit(t, root, "config", "status.showUntrackedFiles", "no")
+
+	notes := filepath.Join(root, "slot-6", "notes.txt")
+	if err := os.WriteFile(notes, []byte("draft\n"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", notes, err)
+	}
+
+	_, stderr, code := runWT(t, root, "resize", "5")
+	if code != 2 {
+		t.Fatalf("wt resize 5 with untracked file hidden by config: exit=%d, want 2; stderr=%q", code, stderr)
+	}
+
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("untracked file was lost: %v", err)
 	}
 }
