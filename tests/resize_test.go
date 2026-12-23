@@ -685,6 +685,13 @@ func TestAdoptKeepsResizedPool(t *testing.T) {
 		t.Fatalf("wt adopt: exit=%d stderr=%q", code, stderr)
 	}
 
-	// Adopt fills the gap at slot-2 but must not regrow the pool to the default six.
-	requireSlots(t, root, slotRange(1, 3)...)
+	// Without --slots, adopt must leave the pool size alone, gap included.
+	requireSlots(t, root, "slot-1", "slot-3")
+
+	_, stderr, code = runWT(t, root, "adopt", "--slots", "4")
+	if code != 0 {
+		t.Fatalf("wt adopt --slots 4: exit=%d stderr=%q", code, stderr)
+	}
+
+	requireSlots(t, root, slotRange(1, 4)...)
 }

@@ -41,15 +41,18 @@ func NewAdoptCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "show what adopt would do without changing anything")
 	cmd.Flags().StringVar(&opts.remote, "remote", "origin",
 		"name of the remote to configure and resolve the default branch from")
-	cmd.Flags().IntVar(&opts.slots, "slots", defaultSlotCount,
-		"ensure slot-1 through slot-N exist; extra slots are kept")
+	cmd.Flags().IntVar(&opts.slots, "slots", 0,
+		"ensure slot-1 through slot-N exist (default 6 when converting; an already-adopted repo gets no new slots unless set)")
 
 	return cmd
 }
 
 func (o *adoptOptions) run(cmd *cobra.Command) error {
-	if err := validateSlotCount(o.slots); err != nil {
-		return err
+	slotsSet := cmd.Flags().Changed("slots")
+	if slotsSet {
+		if err := validateSlotCount(o.slots); err != nil {
+			return err
+		}
 	}
 
 	target, err := filepath.Abs(o.path)
@@ -61,12 +64,12 @@ func (o *adoptOptions) run(cmd *cobra.Command) error {
 	// Reuse the same upward walk `wt go`/`wt list` use, so "already adopted" is judged
 	// identically everywhere.
 	if root, err := repo.FindRepoRootFrom(target); err == nil {
-		slots := o.slots
-		if !cmd.Flags().Changed("slots") {
-			slots, err = existingSlotCount(root)
-			if err != nil {
-				return err
-			}
+		// The pool size is never stored, so a repo already in wt's layout can't say whether a
+		// short pool was resized on purpose or left half-built. Only an explicit --slots changes
+		// it here; `wt resize` owns the count otherwise.
+		slots := 0
+		if slotsSet {
+			slots = o.slots
 		}
 
 		return adoptInPlace(cmd, root, o.remote, slots, o.dryRun)
@@ -93,7 +96,12 @@ func (o *adoptOptions) run(cmd *cobra.Command) error {
 		)
 	}
 
-	return convertShapeB(cmd, target, bareChild, o.remote, o.slots, o.dryRun)
+	slots := defaultSlotCount
+	if slotsSet {
+		slots = o.slots
+	}
+
+	return convertShapeB(cmd, target, bareChild, o.remote, slots, o.dryRun)
 }
 
 // adoptInPlace handles shape (a): target (or an ancestor) already has the wt fingerprint.
@@ -300,7 +308,16 @@ func fillIn(
 	now := time.Now().UTC().Truncate(time.Second)
 	stateChanged := false
 
-	for n := 1; n <= slots; n++ {
+	// Existing slots above the requested count still get their LRU entries checked; only
+	// slots up to the count are created.
+	highest := slots
+	for name := range slotPresent {
+		if n, ok := repo.SlotNumber(name); ok && n > highest {
+			highest = n
+		}
+	}
+
+	for n := 1; n <= highest; n++ {
 		slotName := fmt.Sprintf("slot-%d", n)
 
 		if slotNameBranchExists(gitDir, slotName) {
@@ -322,6 +339,10 @@ func fillIn(
 				fmt.Fprintf(stderr, "recorded LRU entry for %s\n", slotName)
 			}
 			actionsTaken++
+			continue
+		}
+
+		if n > slots {
 			continue
 		}
 
@@ -541,21 +562,4 @@ func headNeedsAlignment(dir, branch string) (bool, error) {
 	}
 
 	return strings.TrimSpace(stdout) != "refs/heads/"+branch, nil
-}
-
-// existingSlotCount is the default pool size when adopt re-runs on a repo already in wt's
-// layout: enough to fill gaps up to the highest existing slot. The count is never stored, so
-// defaulting to defaultSlotCount here would undo an earlier `--slots` or `wt resize`.
-func existingSlotCount(root string) (int, error) {
-	wts, err := git.GetWorktrees(root)
-	if err != nil {
-		return 0, err
-	}
-
-	slots := repo.Slots(root, wts)
-	if len(slots) == 0 {
-		return defaultSlotCount, nil
-	}
-
-	return min(slots[len(slots)-1].Number, maxSlotCount), nil
 }

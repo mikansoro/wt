@@ -15,10 +15,10 @@ Run `--dry-run` first; it prints every step it would take (as `would: ...` lines
 touching anything, and exits 0 whether or not there's work to do. Running it for real converts the repo
 in place and is safe to re-run: an already-adopted repo reports "nothing to do" instead of repeating work.
 
-Converting a repo creates `slot-1` through `slot-6`; pass `--slots N` for a different count. Re-running adopt on
-a repo already in wt's layout only fills gaps up to its highest existing slot, so it never undoes `wt resize`.
-With an explicit `--slots N` it ensures `slot-1` through `slot-N` exist. Slots numbered above N are kept; use
-`wt resize` to remove them.
+Converting a repo creates `slot-1` through `slot-6`; pass `--slots N` for a different count. On a repo already in
+wt's layout, adopt creates no slots unless `--slots N` is given, because `wt resize` owns the pool size. With
+`--slots N` it ensures `slot-1` through `slot-N` exist, and slots numbered above N are kept. If a conversion fails
+partway, fix the cause and re-run with `--slots N` to finish the pool.
 
 A few things `wt adopt` deliberately does not do:
 
