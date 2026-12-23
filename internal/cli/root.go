@@ -12,6 +12,7 @@ commands:
   clone <repo-url> [dir]   bare-clone a repo and create the slot pool
   go <branch>              assign a branch to a slot (alias: g)
   list                     show worktree status (aliases: ls, status)
+  prune                    release slots whose branches are merged on the remote
   release [slot|branch]    return a slot to the idle pool (alias: free)
   resize <count>           grow or shrink the slot pool
   shell-init               print shell integration
@@ -35,6 +36,7 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(NewCloneCommand())
 	root.AddCommand(NewGoCommand())
 	root.AddCommand(NewListCommand())
+	root.AddCommand(NewPruneCommand())
 	root.AddCommand(NewReleaseCommand())
 	root.AddCommand(NewResizeCommand())
 	root.AddCommand(NewShellInitCommand())

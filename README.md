@@ -45,6 +45,7 @@ with `nixpkgs.overlays = [ wt.overlays.default ];`, then use `pkgs.wt` in
 | `wt clone <repo-url> [dir]` | — | Bare-clone a repo, create `main` + slot worktrees (`--slots N`, default 6) |
 | `wt go <branch>` | `wt g` | Assign `<branch>` to a slot, print the slot path on stdout (for `cd`) |
 | `wt list` | `wt ls`, `wt status` | Show worktree → branch mapping and cleanliness |
+| `wt prune` | — | Release slots whose branches are merged into `origin/<default>` |
 | `wt release [slot\|branch]` | `wt free` | Return a slot to the idle pool |
 | `wt resize <count>` | — | Grow or shrink the slot pool. Shrinking removes the highest-numbered slots, even ones holding a branch, and prompts before losing any work |
 | `wt shell-init` | — | Print shell integration (wrapper function + tab completion) |
@@ -70,6 +71,19 @@ myrepo/                       ← repo root (plain directory, NOT itself a workt
 Slots start at a detached HEAD (idle). `git worktree list --porcelain` is always the
 source of truth for worktree/branch state; `wt` only persists LRU recency, in
 `.bare/wt.json`.
+
+## Pruning merged slots
+
+`wt prune` fetches `origin` with `--prune`, then releases every slot whose branch is
+already in `origin/<default>`. A branch counts as merged when its tip is an ancestor of the
+default branch, which covers merge commits. It also counts when its whole diff matches a
+commit there by patch-id, which covers most squash and rebase merges. A squash that was
+edited at merge time will not match.
+
+Slots are skipped when the branch was never pushed, isn't merged, or the slot has
+uncommitted or untracked files. Branches that aren't in a slot are left to git. A single
+prompt confirms the batch and defaults to No; `--yes` skips it, `--dry-run` only reports,
+`--no-fetch` skips the fetch, and `--delete-branch` also deletes the released branches.
 
 ## Shell integration
 

@@ -131,12 +131,7 @@ func (o *releaseOptions) run(cmd *cobra.Command, arg string) error {
 		}
 	}
 
-	st, err := repo.LoadState(root)
-	if err != nil {
-		return err
-	}
-	st.Slots[name] = repo.SlotEntry{LastUsed: time.Now().UTC().Truncate(time.Second)}
-	if err := repo.SaveState(root, st); err != nil {
+	if err := recordRelease(root, name); err != nil {
 		return err
 	}
 
@@ -182,4 +177,19 @@ func worktreeForCWD(wts []git.Worktree) (*git.Worktree, error) {
 	}
 
 	return nil, fmt.Errorf("current directory is not inside a slot")
+}
+
+// recordRelease stamps each named slot's last_used with the current time in wt.json.
+func recordRelease(root string, names ...string) error {
+	st, err := repo.LoadState(root)
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, name := range names {
+		st.Slots[name] = repo.SlotEntry{LastUsed: now}
+	}
+
+	return repo.SaveState(root, st)
 }
