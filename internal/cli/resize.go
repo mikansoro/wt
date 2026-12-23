@@ -111,10 +111,10 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 
 	if o.dryRun {
 		for _, name := range names {
-			fmt.Fprintf(cmd.ErrOrStderr(), "would: create %s\n", name)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "would: create %s\n", name)
 		}
 		if len(names) == 0 && len(removals) == 0 && len(unregisters) == 0 {
-			fmt.Fprintf(cmd.ErrOrStderr(), "already %d slots\n", len(present))
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "already %d slots\n", len(present))
 		}
 		return nil
 	}
@@ -129,7 +129,7 @@ func (o *resizeOptions) run(cmd *cobra.Command) error {
 	case len(removals) > 0:
 		return o.remove(cmd, root, removals)
 	default:
-		fmt.Fprintf(cmd.ErrOrStderr(), "already %d slots\n", len(present))
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "already %d slots\n", len(present))
 		return nil
 	}
 }
@@ -165,10 +165,10 @@ func (o *resizeOptions) confirmMissing(cmd *cobra.Command, root string, missing 
 
 		if o.dryRun {
 			if report.Clean() {
-				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
+				_, _ = fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing\n", s.Name)
 			} else {
-				fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing (needs confirmation)\n", s.Name)
-				fmt.Fprint(stderr, repo.MissingSlotDetails(s.Name, report))
+				_, _ = fmt.Fprintf(stderr, "would: unregister %s, whose directory is missing (needs confirmation)\n", s.Name)
+				_, _ = fmt.Fprint(stderr, repo.MissingSlotDetails(s.Name, report))
 			}
 			continue
 		}
@@ -205,14 +205,14 @@ func (o *resizeOptions) confirmVictims(cmd *cobra.Command, victims []repo.Slot) 
 
 		if report.Clean(s.Worktree.Detached) {
 			if o.dryRun {
-				fmt.Fprintf(stderr, "would: remove %s\n", s.Name)
+				_, _ = fmt.Fprintf(stderr, "would: remove %s\n", s.Name)
 			}
 			continue
 		}
 
 		if o.dryRun {
-			fmt.Fprintf(stderr, "would: remove %s (needs confirmation)\n", s.Name)
-			fmt.Fprint(stderr, repo.RemoveDetails(s.Name, s.Worktree.Branch, s.Worktree.Detached, report))
+			_, _ = fmt.Fprintf(stderr, "would: remove %s (needs confirmation)\n", s.Name)
+			_, _ = fmt.Fprint(stderr, repo.RemoveDetails(s.Name, s.Worktree.Branch, s.Worktree.Detached, report))
 			continue
 		}
 
@@ -246,7 +246,7 @@ func (o *resizeOptions) unregister(cmd *cobra.Command, root string, missing []re
 		}
 
 		delete(st.Slots, s.Name)
-		fmt.Fprintf(cmd.ErrOrStderr(), "unregistered %s, whose directory is missing\n", s.Name)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "unregistered %s, whose directory is missing\n", s.Name)
 	}
 
 	if err := repo.SaveState(root, st); err != nil {
@@ -275,7 +275,7 @@ func (o *resizeOptions) grow(cmd *cobra.Command, root string, names []string) er
 		}
 
 		st.Slots[name] = repo.SlotEntry{LastUsed: now}
-		fmt.Fprintf(cmd.ErrOrStderr(), "created %s\n", name)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "created %s\n", name)
 	}
 
 	if err := repo.SaveState(root, st); err != nil {
@@ -303,7 +303,7 @@ func (o *resizeOptions) remove(cmd *cobra.Command, root string, removals []remov
 		}
 
 		delete(st.Slots, r.slot.Name)
-		fmt.Fprintf(cmd.ErrOrStderr(), "removed %s\n", r.slot.Name)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "removed %s\n", r.slot.Name)
 	}
 
 	if err := repo.SaveState(root, st); err != nil {

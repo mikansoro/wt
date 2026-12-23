@@ -11,7 +11,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
 
@@ -20,6 +19,13 @@
       version = self.shortRev or self.dirtyShortRev or "dev";
     in
     {
+      # Install into a NixOS system via the overlay:
+      #   nixpkgs.overlays = [ wt.overlays.default ];
+      #   environment.systemPackages = [ pkgs.wt ];
+      overlays.default = final: _prev: {
+        wt = self.packages.${final.stdenv.hostPlatform.system}.wt;
+      };
+
       packages = forAllSystems (
         system:
         let

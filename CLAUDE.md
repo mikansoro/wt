@@ -17,7 +17,7 @@ go test -count=1 -run TestName ./tests   # single test
 
 Always pass `-count=1` when running tests directly: the integration tests exec a binary they build at run time, so Go's test cache cannot see that they depend on the source packages and will happily report a stale `(cached)` pass.
 
-Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s -w -X wt/internal/version.Version=$(git describe --tags --always)"` for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`. `wt version` prints the stamped value, falling back to `debug.ReadBuildInfo` for `go install` builds.
+Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s -w -X wt/internal/version.Version=$(git describe --tags --always)"` for `linux/amd64`, `linux/arm64`, `darwin/arm64`. `wt version` prints the stamped value, falling back to `debug.ReadBuildInfo` for `go install` builds.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s
 
 ## Invariants to preserve (see §7)
 
-- Never mutate a slot without a clean safety report or an explicit `y`; every destructive prompt defaults to **No**.
+- Never mutate a slot without a clean safety report or an explicit confirmation — an interactive `y`, or the `--yes`/`-y` flag on `go`/`release` for non-interactive use; every destructive prompt defaults to **No**.
 - Never bypass git's single-checkout rule (no `--force`/`--ignore-other-worktrees`). If a branch is already checked out somewhere, route to that worktree instead of erroring.
 - LRU selection never touches `main` or any non-`slot-*` worktree.
 - Exit codes: `0` success, `1` user error (bad args, not a wt repo, git failure), `2` aborted at a safety prompt.

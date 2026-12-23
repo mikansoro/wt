@@ -144,8 +144,7 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 		return fmt.Errorf("saving slot state: %w", err)
 	}
 
-	fmt.Fprintf(cmd.ErrOrStderr(), "cloned %s into %s\n", o.url, root)
-	fmt.Fprintf(cmd.ErrOrStderr(), "cd %s\n", filepath.Join(dir, "main"))
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cloned %s into %s\n", o.url, root)
 
 	return nil
 }

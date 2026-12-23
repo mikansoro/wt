@@ -274,8 +274,8 @@ func TestShellInitCompletesDynamicSlots(t *testing.T) {
 	got := strings.Fields(string(out))
 	sort.Slice(got, func(i, j int) bool {
 		var a, b int
-		fmt.Sscanf(got[i], "slot-%d", &a)
-		fmt.Sscanf(got[j], "slot-%d", &b)
+		_, _ = fmt.Sscanf(got[i], "slot-%d", &a)
+		_, _ = fmt.Sscanf(got[j], "slot-%d", &b)
 		return a < b
 	})
 
