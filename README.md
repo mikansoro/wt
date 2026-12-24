@@ -44,6 +44,7 @@ with `nixpkgs.overlays = [ wt.overlays.default ];`, then use `pkgs.wt` in
 | `wt adopt [path]` | — | Convert an existing bare+worktrees repo into wt's layout, in place |
 | `wt clone <repo-url> [dir]` | — | Bare-clone a repo, create `main` + slot worktrees (`--slots N`, default 6) |
 | `wt go <branch>` | `wt g` | Assign `<branch>` to a slot, print the slot path on stdout (for `cd`) |
+| `wt init [dir]` | — | Create a new repo with an empty first commit, `main` + slot worktrees (`--slots N`, `-b <branch>`, `--remote <url>`) |
 | `wt list` | `wt ls`, `wt status` | Show worktree → branch mapping and cleanliness |
 | `wt prune` | — | Release slots whose branches are merged into `origin/<default>` |
 | `wt release [slot\|branch]` | `wt free` | Return a slot to the idle pool |
@@ -58,7 +59,7 @@ other non-interactive use where no terminal is available.
 
 ## Repo layout
 
-`wt clone` produces a repo root that is not itself a worktree:
+`wt clone` and `wt init` produce a repo root that is not itself a worktree:
 
 ```
 myrepo/                       ← repo root (plain directory, NOT itself a worktree)
@@ -71,6 +72,18 @@ myrepo/                       ← repo root (plain directory, NOT itself a workt
 Slots start at a detached HEAD (idle). `git worktree list --porcelain` is always the
 source of truth for worktree/branch state; `wt` only persists LRU recency, in
 `.bare/wt.json`.
+
+## Creating a new repo
+
+`wt init [dir]` builds the same layout without cloning. The directory must be empty or
+new; with no `dir` it uses the current directory. Idle slots need a commit to sit at, so
+`wt init` makes an empty first commit on the first branch. That branch is named by git's
+`init.defaultBranch`, or by `-b <branch>`.
+
+`--remote <url>` adds the URL as `origin` and pushes nothing. Run
+`git push -u origin <branch>` from `main/` when the remote is ready. Without a remote,
+`wt prune` has nothing to compare against, and reusing or releasing an occupied slot
+always asks for confirmation.
 
 ## Pruning merged slots
 

@@ -61,16 +61,7 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 		return err
 	}
 
-	url := o.url
-
-	// Every git invocation runs with -C <target-dir>, which would make git resolve a
-	// relative local path against the new pool directory instead of the caller's CWD; pin
-	// local-path URLs to absolute before any directory changes hands.
-	if _, err := os.Stat(url); err == nil {
-		if abs, err := filepath.Abs(url); err == nil {
-			url = abs
-		}
-	}
+	url := absLocalPath(o.url)
 
 	dir := o.dir
 	if dir == "" {
@@ -117,7 +108,7 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 		return err
 	}
 
-	if _, _, err := git.Run(root, "worktree", "add", "main", branch); err != nil {
+	if err := createPool(root, branch, o.slots); err != nil {
 		return err
 	}
 
@@ -127,10 +118,40 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 		return err
 	}
 
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cloned %s into %s\n", o.url, root)
+
+	return nil
+}
+
+// absLocalPath pins a URL that names an existing local path to its absolute form, and returns
+// anything else unchanged.
+//
+// Every git invocation runs with -C <target-dir>, which would make git resolve a relative
+// local path against the new pool directory instead of the caller's CWD.
+func absLocalPath(url string) string {
+	if _, err := os.Stat(url); err != nil {
+		return url
+	}
+
+	abs, err := filepath.Abs(url)
+	if err != nil {
+		return url
+	}
+
+	return abs
+}
+
+// createPool adds the main worktree on branch and slots idle slot worktrees detached at it,
+// then records every slot in wt.json.
+func createPool(root, branch string, slots int) error {
+	if _, _, err := git.Run(root, "worktree", "add", "main", branch); err != nil {
+		return err
+	}
+
 	now := time.Now().UTC().Truncate(time.Second)
 	st := &repo.State{Version: 1, Slots: map[string]repo.SlotEntry{}}
 
-	for n := 1; n <= o.slots; n++ {
+	for n := 1; n <= slots; n++ {
 		slotName := fmt.Sprintf("slot-%d", n)
 
 		if _, _, err := git.Run(root, "worktree", "add", "--detach", slotName, branch); err != nil {
@@ -143,8 +164,6 @@ func (o *cloneOptions) run(cmd *cobra.Command) error {
 	if err := repo.SaveState(root, st); err != nil {
 		return fmt.Errorf("saving slot state: %w", err)
 	}
-
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cloned %s into %s\n", o.url, root)
 
 	return nil
 }

@@ -81,7 +81,7 @@ func FindRepoRootFrom(dir string) (string, error) {
 
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("not a wt-managed repository (run inside a repo cloned with 'wt clone')")
+			return "", fmt.Errorf("not a wt-managed repository (run inside a repo created with 'wt clone' or 'wt init')")
 		}
 		dir = parent
 	}

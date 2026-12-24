@@ -23,7 +23,7 @@ Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s
 
 **Never reimplement git logic.** `wt` shells out to the `git` binary via `os/exec`, composes porcelain commands, and layers slot bookkeeping, safety checks, and shell integration on top. The only runtime dependency is `git` on `$PATH`.
 
-**Slot pool model.** `wt clone` produces a repo root that is *not* itself a worktree: a `.bare/` bare repo, a `.git` regular file containing `gitdir: ./.bare`, a `main/` worktree, and `slot-1/`…`slot-N/` worktrees (`--slots N` on `clone`/`adopt`, default `defaultSlotCount = 6`; `wt resize` grows or shrinks the pool). The count is never stored: it is however many `slot-N` worktrees git reports directly under the root. Idle slots sit at **detached HEAD**. `wt go <branch>` assigns a branch to the least-recently-used slot; `wt release` returns a slot to the idle pool.
+**Slot pool model.** `wt clone` and `wt init` produce a repo root that is *not* itself a worktree: a `.bare/` bare repo, a `.git` regular file containing `gitdir: ./.bare`, a `main/` worktree, and `slot-1/`…`slot-N/` worktrees (`--slots N` on `clone`/`init`/`adopt`, default `defaultSlotCount = 6`; `wt resize` grows or shrinks the pool). The count is never stored: it is however many `slot-N` worktrees git reports directly under the root. Idle slots sit at **detached HEAD**. `wt go <branch>` assigns a branch to the least-recently-used slot; `wt release` returns a slot to the idle pool.
 
 **Git is the single source of truth.** Live worktree/branch state always comes from `git worktree list --porcelain`. The only metadata `wt` persists is LRU recency in `.bare/wt.json` (`{"slots": {"slot-N": {"last_used": <RFC3339 UTC>}}}`). Treat `wt.json` as hints only: tolerate it missing or naming slots that no longer exist, and never crash if a slot was removed out-of-band. Writes are atomic (`wt.json.tmp` + `os.Rename`). `main` is never in `slots` and never eligible for LRU selection.
 
@@ -43,7 +43,7 @@ Cross-compiled release binaries are built with `CGO_ENABLED=0` and `-ldflags "-s
 ## File layout
 
 - `cmd/wt/main.go` — minimal wiring: git-on-PATH check, `Execute()`, error → stderr, exit-code mapping (`prompt.ErrAborted` → 2, anything else → 1)
-- `internal/cli/` — one Cobra `NewXCommand()` factory per subcommand (`adopt`, `clone`, `go`, `list`, `release`, `resize`, `shell-init`, `version`), `root.go` (SilenceErrors/SilenceUsage, default completion cmd disabled), `shell.go` (wrapper + completion scripts as const strings)
+- `internal/cli/` — one Cobra `NewXCommand()` factory per subcommand (`adopt`, `clone`, `go`, `init`, `list`, `prune`, `release`, `resize`, `shell-init`, `version`), `root.go` (SilenceErrors/SilenceUsage, default completion cmd disabled), `shell.go` (wrapper + completion scripts as const strings)
 - `internal/git/` — `git.Run` wrapper (`Error.Error()` returns git's stderr verbatim), `Worktree` type, porcelain parsers
 - `internal/repo/` — root discovery, default branch, `wt.json` state, LRU `PickSlot`, `SafetyReport`
 - `internal/prompt/` — `/dev/tty` confirmation, `ErrAborted` sentinel
