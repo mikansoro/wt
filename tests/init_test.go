@@ -147,3 +147,67 @@ func TestInitRejectsBadArguments(t *testing.T) {
 		t.Fatalf("wt init -b bad..name: exit=%d, want 1; stderr=%q", code, stderr)
 	}
 }
+
+// brokenSigningEnv turns commit signing on with a signer that always fails, which makes
+// the first commit fail after the bare repo already exists.
+var brokenSigningEnv = []string{
+	"GIT_CONFIG_COUNT=2",
+	"GIT_CONFIG_KEY_0=commit.gpgsign",
+	"GIT_CONFIG_VALUE_0=true",
+	"GIT_CONFIG_KEY_1=gpg.program",
+	"GIT_CONFIG_VALUE_1=false",
+}
+
+func TestInitFailureLeavesNothingBehind(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo")
+
+	_, stderr, code := runWTEnv(t, parent, brokenSigningEnv, "init", "-b", "main", "repo")
+	if code != 1 {
+		t.Fatalf("wt init with a failing signer: exit=%d, want 1; stderr=%q", code, stderr)
+	}
+	requireNotExists(t, dir)
+
+	_, stderr, code = runWT(t, parent, "init", "-b", "main", "repo")
+	if code != 0 {
+		t.Fatalf("wt init retry: exit=%d stderr=%q", code, stderr)
+	}
+	requireSlots(t, dir, slotRange(1, 6)...)
+}
+
+func TestInitFailureInPlaceKeepsDirectory(t *testing.T) {
+	dir := t.TempDir()
+
+	_, stderr, code := runWTEnv(t, dir, brokenSigningEnv, "init", "-b", "main")
+	if code != 1 {
+		t.Fatalf("wt init with a failing signer: exit=%d, want 1; stderr=%q", code, stderr)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading %s: %v", dir, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed wt init left %d entries behind, first is %q", len(entries), entries[0].Name())
+	}
+}
+
+func TestInitRemoteSetsOriginHead(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo")
+
+	_, stderr, code := runWT(t, parent, "init", "-b", "main", "--remote", "/nonexistent/remote.git", "repo")
+	if code != 0 {
+		t.Fatalf("wt init --remote: exit=%d stderr=%q", code, stderr)
+	}
+
+	if ref := runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD"); ref != "refs/remotes/origin/main" {
+		t.Fatalf("origin/HEAD = %q, want refs/remotes/origin/main", ref)
+	}
+
+	stdout, stderr, code := runWT(t, filepath.Join(dir, "main"), "go", "feat-new")
+	if code != 0 {
+		t.Fatalf("wt go feat-new: exit=%d stderr=%q", code, stderr)
+	}
+	assertSingleLinePath(t, stdout)
+}

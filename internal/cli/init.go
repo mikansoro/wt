@@ -58,6 +58,9 @@ func (o *initOptions) run(cmd *cobra.Command) error {
 		return fmt.Errorf("resolving path for %s: %w", dir, err)
 	}
 
+	_, statErr := os.Stat(root)
+	createdRoot := os.IsNotExist(statErr)
+
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", root, err)
 	}
@@ -70,6 +73,20 @@ func (o *initOptions) run(cmd *cobra.Command) error {
 		return fmt.Errorf("%s is not empty; wt init needs an empty or new directory", root)
 	}
 
+	branch, err := o.build(root, remote)
+	if err != nil {
+		removePartialInit(root, createdRoot)
+		return err
+	}
+
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "initialized %s on branch %s\n", root, branch)
+
+	return nil
+}
+
+// build lays the repo out inside the empty directory root and returns the first branch's
+// name. On error it leaves whatever it had created so far for the caller to remove.
+func (o *initOptions) build(root, remote string) (string, error) {
 	initArgs := []string{"init", "--bare"}
 	if o.branch != "" {
 		initArgs = append(initArgs, "--initial-branch="+o.branch)
@@ -77,39 +94,72 @@ func (o *initOptions) run(cmd *cobra.Command) error {
 	initArgs = append(initArgs, ".bare")
 
 	if _, _, err := git.Run(root, initArgs...); err != nil {
-		return err
+		return "", err
 	}
 
 	gitPointer := filepath.Join(root, ".git")
 	if err := os.WriteFile(gitPointer, []byte("gitdir: ./.bare\n"), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", gitPointer, err)
+		return "", fmt.Errorf("writing %s: %w", gitPointer, err)
 	}
 
 	bareDir := filepath.Join(root, ".bare")
 
-	if remote != "" {
-		if _, _, err := git.Run(bareDir, "remote", "add", "--", "origin", remote); err != nil {
-			return err
-		}
-	}
-
 	stdout, _, err := git.Run(bareDir, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
-		return err
+		return "", err
 	}
 	branch := strings.TrimSpace(stdout)
 
+	if remote != "" {
+		if err := addOrigin(bareDir, remote, branch); err != nil {
+			return "", err
+		}
+	}
+
 	if err := commitEmptyRoot(bareDir, branch); err != nil {
-		return err
+		return "", err
 	}
 
 	if err := createPool(root, branch, o.slots); err != nil {
+		return "", err
+	}
+
+	return branch, nil
+}
+
+// removePartialInit undoes a failed init so that a retry is not refused as non-empty.
+//
+// root was verified empty before anything was written, so everything in it is init's own.
+// root itself goes too when init created it. Removal is best effort: the error that caused
+// the failure is the one worth reporting.
+func removePartialInit(root string, createdRoot bool) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+
+	for _, entry := range entries {
+		_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+	}
+
+	if createdRoot {
+		_ = os.Remove(root)
+	}
+}
+
+// addOrigin adds remote as origin and points origin/HEAD at branch.
+//
+// Nothing has been fetched, so the symref dangles until the first push. It still has to
+// exist: without it every default-branch lookup asks the remote, which costs a network
+// round trip per command and hangs when the remote is unreachable.
+func addOrigin(bareDir, remote, branch string) error {
+	if _, _, err := git.Run(bareDir, "remote", "add", "--", "origin", remote); err != nil {
 		return err
 	}
 
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "initialized %s on branch %s\n", root, branch)
+	_, _, err := git.Run(bareDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
 
-	return nil
+	return err
 }
 
 // commitEmptyRoot gives branch an empty first commit. Idle slots sit at detached HEAD, which
@@ -124,7 +174,17 @@ func commitEmptyRoot(bareDir, branch string) error {
 	}
 	tree := strings.TrimSpace(stdout)
 
-	stdout, _, err = git.Run(bareDir, "commit-tree", tree, "-m", "Initial commit")
+	commitArgs := []string{"commit-tree"}
+
+	// commit-tree ignores commit.gpgsign, which `git commit` would have honored.
+	signing, _, _ := git.Run(bareDir, "config", "--get", "--type=bool", "commit.gpgsign")
+	if strings.TrimSpace(signing) == "true" {
+		commitArgs = append(commitArgs, "-S")
+	}
+
+	commitArgs = append(commitArgs, tree, "-m", "Initial commit")
+
+	stdout, _, err = git.Run(bareDir, commitArgs...)
 	if err != nil {
 		return err
 	}
