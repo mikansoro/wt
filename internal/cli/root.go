@@ -11,6 +11,7 @@ commands:
   adopt [path]             convert an existing bare+worktrees repo into wt's layout
   clone <repo-url> [dir]   bare-clone a repo and create the slot pool
   go <branch>              assign a branch to a slot (alias: g)
+  init [dir]               create a new repo with the slot pool
   list                     show worktree status (aliases: ls, status)
   prune                    release slots whose branches are merged on the remote
   release [slot|branch]    return a slot to the idle pool (alias: free)
@@ -35,6 +36,7 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(NewAdoptCommand())
 	root.AddCommand(NewCloneCommand())
 	root.AddCommand(NewGoCommand())
+	root.AddCommand(NewInitCommand())
 	root.AddCommand(NewListCommand())
 	root.AddCommand(NewPruneCommand())
 	root.AddCommand(NewReleaseCommand())
