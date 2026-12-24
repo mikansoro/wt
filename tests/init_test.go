@@ -2,9 +2,12 @@ package integration
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestInitLayout(t *testing.T) {
@@ -210,4 +213,77 @@ func TestInitRemoteSetsOriginHead(t *testing.T) {
 		t.Fatalf("wt go feat-new: exit=%d stderr=%q", code, stderr)
 	}
 	assertSingleLinePath(t, stdout)
+}
+
+func TestInitInterruptLeavesNothingBehind(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo")
+
+	signer := filepath.Join(t.TempDir(), "slow-signer")
+	if err := os.WriteFile(signer, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatalf("writing slow signer: %v", err)
+	}
+
+	cmd := exec.Command(wtBinary, "init", "-b", "main", "repo")
+	cmd.Dir = parent
+	cmd.Env = append(testEnv(),
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=commit.gpgsign",
+		"GIT_CONFIG_VALUE_0=true",
+		"GIT_CONFIG_KEY_1=gpg.program",
+		"GIT_CONFIG_VALUE_1="+signer,
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting wt init: %v", err)
+	}
+
+	// The signer blocks the first commit, so .bare existing means init is mid-flight.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".bare", "HEAD")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("wt init never created .bare")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Setsid made wt a process group leader, so this reaches wt and its git children the
+	// way Ctrl-C on a terminal would.
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatalf("interrupting wt init: %v", err)
+	}
+
+	if err := cmd.Wait(); err == nil {
+		t.Fatalf("interrupted wt init exited 0")
+	}
+
+	requireNotExists(t, dir)
+}
+
+func TestInitRemoteRelativePathNotYetCreated(t *testing.T) {
+	base := t.TempDir()
+
+	_, stderr, code := runWT(t, base, "init", "-b", "main", "--remote", "later.git", "repo")
+	if code != 0 {
+		t.Fatalf("wt init --remote later.git: exit=%d stderr=%q", code, stderr)
+	}
+
+	runGit(t, base, "init", "--bare", "-b", "main", "later.git")
+	runGit(t, filepath.Join(base, "repo", "main"), "push", "-u", "origin", "main")
+}
+
+func TestInitRejectsHeadAsBranch(t *testing.T) {
+	parent := t.TempDir()
+
+	_, stderr, code := runWT(t, parent, "init", "-b", "HEAD", "repo")
+	if code != 1 {
+		t.Fatalf("wt init -b HEAD: exit=%d, want 1; stderr=%q", code, stderr)
+	}
+
+	requireNotExists(t, filepath.Join(parent, "repo"))
 }

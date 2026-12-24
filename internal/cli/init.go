@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -46,7 +49,16 @@ func (o *initOptions) run(cmd *cobra.Command) error {
 		return err
 	}
 
-	remote := absLocalPath(o.remote)
+	if o.branch != "" {
+		if _, _, err := git.Run(".", "check-ref-format", "--branch", o.branch); err != nil {
+			return err
+		}
+	}
+
+	remote, err := absRemote(o.remote)
+	if err != nil {
+		return err
+	}
 
 	dir := o.dir
 	if dir == "" {
@@ -73,7 +85,20 @@ func (o *initOptions) run(cmd *cobra.Command) error {
 		return fmt.Errorf("%s is not empty; wt init needs an empty or new directory", root)
 	}
 
+	// With the signals caught, an interrupt no longer kills wt before it can clean up. The
+	// terminal sends the same signal to the running git child, which makes build fail.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+
 	branch, err := o.build(root, remote)
+
+	select {
+	case <-sigs:
+		err = errInitInterrupted
+	default:
+	}
+
 	if err != nil {
 		removePartialInit(root, createdRoot)
 		return err
@@ -193,4 +218,29 @@ func commitEmptyRoot(bareDir, branch string) error {
 	_, _, err = git.Run(bareDir, "update-ref", "refs/heads/"+branch, commit)
 
 	return err
+}
+
+var errInitInterrupted = errors.New("interrupted; removed the partial repo")
+
+// absRemote pins a local-path remote to its absolute form, whether or not the path exists
+// yet, and returns URLs and scp-style host:path remotes unchanged.
+//
+// git resolves a relative remote against the repository that uses it, so a path typed
+// relative to the caller's directory would point somewhere else from inside the new repo.
+func absRemote(remote string) (string, error) {
+	if remote == "" || strings.Contains(remote, "://") {
+		return remote, nil
+	}
+
+	// git reads host:path as scp-style only when no slash comes before the first colon.
+	if colon := strings.Index(remote, ":"); colon > 0 && !strings.Contains(remote[:colon], "/") {
+		return remote, nil
+	}
+
+	abs, err := filepath.Abs(remote)
+	if err != nil {
+		return "", fmt.Errorf("resolving path for %s: %w", remote, err)
+	}
+
+	return abs, nil
 }

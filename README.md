@@ -82,7 +82,7 @@ new; with no `dir` it uses the current directory. Idle slots need a commit to si
 
 `--remote <url>` adds the URL as `origin` and pushes nothing. Run
 `git push -u origin <branch>` from `main/` when the remote is ready. Without a remote,
-`wt prune` has nothing to compare against, and reusing or releasing an occupied slot
+`wt prune` fails because there is no `origin`, and reusing or releasing an occupied slot
 always asks for confirmation.
 
 ## Pruning merged slots
